@@ -6,7 +6,7 @@ import {
   getFirestore,
   type Firestore
 } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { getStorage } from 'firebase/storage';
 
 export const firebaseConfig = {
@@ -46,3 +46,15 @@ try {
 export const db = dbInstance;
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+
+// Automatically initialize anonymous authentication on startup if not already signed in
+if (typeof window !== 'undefined') {
+  onAuthStateChanged(auth, (user) => {
+    if (!user) {
+      signInAnonymously(auth).catch((err) => {
+        console.warn('Anonymous auth initialization deferred:', err);
+      });
+    }
+  });
+}
+

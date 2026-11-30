@@ -165,7 +165,7 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && (request.auth.uid == userId || request.auth.token.email == 'sughoshpdixit@gmail.com');
+      return isAuthenticated() && (request.auth.uid == userId || request.auth.token.email == 'sughoshpdixit@gmail.com' || userId == 'sughosh');
     }
 
     // Identifies the configured showcase athlete and local demo environments
@@ -315,7 +315,7 @@ service cloud.firestore {
     function isFeedPostAuthor() {
       return isAuthenticated() &&
              (resource.data.userId == request.auth.uid ||
-              resource.data.userId in ['men', 'women', 'couple'] ||
+              resource.data.userId in ['sughosh', 'demo', 'men', 'women', 'couple'] ||
               request.auth.token.email == 'sughoshpdixit@gmail.com');
     }
 
@@ -421,7 +421,7 @@ service cloud.firestore {
       allow create: if isAuthenticated() &&
                     isValidActivityFeedPost(request.resource.data) &&
                     (request.resource.data.userId == request.auth.uid ||
-                     request.resource.data.userId in ['men', 'women', 'couple'] ||
+                     request.resource.data.userId in ['sughosh', 'demo', 'men', 'women', 'couple'] ||
                      request.auth.token.email == 'sughoshpdixit@gmail.com');
 
       allow update: if (isFeedPostAuthor() &&
