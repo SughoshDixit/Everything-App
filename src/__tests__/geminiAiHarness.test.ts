@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GeminiAiService } from '../services/geminiAiService';
+import { isSameCalendarDay } from '../utils/milestonesTracker';
 
 describe('Gemini AI Service & Test Harness', () => {
   beforeEach(() => {
@@ -184,5 +185,71 @@ describe('Gemini AI Service & Test Harness', () => {
     expect(result.text).toContain('Fuel & Glycogen Diagnostic');
     expect(result.text).toContain('Pre-Session Fueling');
     expect(result.text).toContain('Carb-to-Protein Ratio');
+  });
+
+  it('automatically fails over to gemini-3.5-flash-lite when primary cloud model hits 503', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        statusText: 'Service Unavailable',
+        json: async () => ({ error: { message: 'Model is experiencing high demand' } })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: 'Fallback live response succeeded.' }] } }],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20 }
+        })
+      } as Response);
+
+    const result = await GeminiAiService.runHarnessQuery(
+      'Give me a split strategy',
+      'mock-key',
+      { model: 'gemini-3.5-flash' }
+    );
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[1][0])).toContain('gemini-3.5-flash-lite');
+    expect(result.text).toBe('Fallback live response succeeded.');
+    expect(result.modelUsed).toContain('failover');
+    expect(result.error).toBeUndefined();
+  });
+
+  it('calls active gemini-3.5-flash-lite endpoint in askAi with stored key', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => (k === 'gemini_api_key' ? 'stored-test-key' : null),
+      setItem: vi.fn(),
+      removeItem: vi.fn()
+    });
+    vi.stubGlobal('navigator', { onLine: true });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'Tempo locked at 4:35/km!' }] } }]
+      })
+    } as Response);
+
+    const msg = await GeminiAiService.askAi('How should I run today?', [], {
+      athleteName: 'Sughosh',
+      streakCount: 14
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain('gemini-3.5-flash-lite');
+    expect(msg.text).toBe('Tempo locked at 4:35/km!');
+    expect(msg.badge).toContain('Google Gemini');
+    vi.unstubAllGlobals();
+  });
+
+  it('matches calendar days consistently across ISO YYYY-MM-DD and locale date strings', () => {
+    const dec2 = new Date(2026, 11, 2, 17, 30, 0);
+    expect(isSameCalendarDay('2026-12-02', dec2)).toBe(true);
+    expect(isSameCalendarDay('Dec 2, 2026', dec2)).toBe(true);
+    expect(isSameCalendarDay('DEC 2, 2026', dec2)).toBe(true);
+    expect(isSameCalendarDay('2026-12-01', dec2)).toBe(false);
+    expect(isSameCalendarDay(undefined, dec2)).toBe(false);
   });
 });

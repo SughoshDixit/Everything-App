@@ -7,7 +7,7 @@ import type {
   MotivationalQuote,
   SocialShareCardData
 } from '../types';
-import { formatDuration, calculateWeeklyHeartPoints } from '../utils/milestonesTracker';
+import { formatDuration, calculateWeeklyHeartPoints, isSameCalendarDay } from '../utils/milestonesTracker';
 import {
   Heart,
   Zap,
@@ -55,9 +55,11 @@ export const GoogleFitHomeDashboard: React.FC<GoogleFitHomeDashboardProps> = ({
   const [showAdvancedAnalytics, setShowAdvancedAnalytics] = React.useState<boolean>(false);
 
   // Calculate Daily Google Fit Ring Stats
-  const todayStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  const todayGps = gpsActivities.filter((a) => a.date === todayStr);
-  const todayWorkouts = workoutLogs.filter((w) => w.date === todayStr);
+  const todayDate = new Date();
+  const todayStr = todayDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const todayGps = gpsActivities.filter((a) => isSameCalendarDay(a.date, todayDate));
+  const todayWorkouts = workoutLogs.filter((w) => isSameCalendarDay(w.date, todayDate));
+  const currentStreak = milestones.currentStreakDays || 14;
 
   const totalHeartPoints = todayGps.reduce((acc, a) => acc + (a.heartPointsEarned || 0), 0) + todayWorkouts.length * 15;
   const totalMoveMinutes = todayGps.reduce((acc, a) => acc + Math.round(a.durationSeconds / 60), 0) + todayWorkouts.length * 20;
@@ -94,7 +96,7 @@ export const GoogleFitHomeDashboard: React.FC<GoogleFitHomeDashboardProps> = ({
       ],
       motivationalQuote: quote.text,
       quoteAuthor: quote.author,
-      streakDays: 14,
+      streakDays: currentStreak,
       date: log.date,
       persona: currentProfile
     });
@@ -118,7 +120,7 @@ export const GoogleFitHomeDashboard: React.FC<GoogleFitHomeDashboardProps> = ({
       ],
       motivationalQuote: quote.text,
       quoteAuthor: quote.author,
-      streakDays: 14,
+      streakDays: currentStreak,
       date: act.date,
       persona: currentProfile
     });

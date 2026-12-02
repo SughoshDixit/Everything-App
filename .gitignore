@@ -35,5 +35,8 @@ posters/
 activities.csv
 bikes.csv
 shoes.csv
-public/media/
+public/media/*
+!public/media/night-pitch.jpg
+!public/media/track-runner.jpg
+!public/media/aerial-pitch.jpg
 android-app/app/src/main/assets/web/media/

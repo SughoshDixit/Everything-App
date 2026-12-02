@@ -25,7 +25,13 @@ interface MorningStandupCardProps {
   streakCount: number;
   completedHabitsCount: number;
   totalHabitsCount: number;
+  todayDistanceKm?: number;
+  dailyDistanceGoalKm?: number;
   onQuickAction?: (actionKey: string) => void;
+}
+
+function getTodayHydrationKey(): string {
+  return `kuchh_bhii_hydration_${new Date().toISOString().split('T')[0]}`;
 }
 
 export const MorningStandupCard: React.FC<MorningStandupCardProps> = ({
@@ -33,11 +39,24 @@ export const MorningStandupCard: React.FC<MorningStandupCardProps> = ({
   streakCount,
   completedHabitsCount,
   totalHabitsCount,
+  todayDistanceKm = 0,
+  dailyDistanceGoalKm = 5.0,
   onQuickAction,
 }) => {
   const [musterStatus, setMusterStatus] = useState(() => getMusterStatus());
   const [activeAudioTool, setActiveAudioTool] = useState<'none' | 'metronome' | 'drone'>('none');
-  const [waterLiters, setWaterLiters] = useState<number>(1.5);
+  const [waterLiters, setWaterLiters] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(getTodayHydrationKey());
+      if (saved !== null) {
+        const parsed = parseFloat(saved);
+        if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 0.5;
+  });
 
   const athleteName = currentProfile === 'women' ? 'Shreya' : 'Sughosh';
   const partnerName = currentProfile === 'women' ? 'Sughosh' : 'Shreya';
@@ -81,10 +100,19 @@ export const MorningStandupCard: React.FC<MorningStandupCardProps> = ({
 
   const handleAddWater = () => {
     playMechanicalClick();
-    setWaterLiters((prev) => Math.min(4.0, Number((prev + 0.5).toFixed(1))));
+    setWaterLiters((prev) => {
+      const next = Math.min(4.0, Number((prev + 0.5).toFixed(1)));
+      try {
+        localStorage.setItem(getTodayHydrationKey(), String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
   };
 
-  const movementTargetPct = 75;
+  const goalKm = Math.max(0.5, dailyDistanceGoalKm);
+  const movementTargetPct = Math.min(100, Math.round((todayDistanceKm / goalKm) * 100));
   const disciplineTargetPct = totalHabitsCount > 0 ? Math.round((completedHabitsCount / totalHabitsCount) * 100) : 0;
   const hydrationTargetPct = Math.min(100, Math.round((waterLiters / 3.0) * 100));
 
@@ -156,7 +184,7 @@ export const MorningStandupCard: React.FC<MorningStandupCardProps> = ({
             <span className="text-[9px] font-mono uppercase tracking-wider text-zinc-400 block">
               Movement
             </span>
-            <p className="text-xs font-bold text-white">4.2 / 5.0 km</p>
+            <p className="text-xs font-bold text-white">{todayDistanceKm.toFixed(1)} / {goalKm.toFixed(1)} km</p>
           </div>
         </div>
 

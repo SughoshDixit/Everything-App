@@ -36,6 +36,8 @@ jobs:
         run: npm run test
 
       - name: Build web application
+        env:
+          VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
         run: npm run build
 
       - name: Upload web build artifact
@@ -67,6 +69,7 @@ jobs:
 
       - name: Mirror web build to Android assets
         run: |
+          rm -rf android-app/app/src/main/assets/web/assets/*
           mkdir -p android-app/app/src/main/assets/web/assets
           cp -r dist/* android-app/app/src/main/assets/web/
 

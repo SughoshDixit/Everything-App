@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   X,
   RotateCcw,
@@ -22,6 +22,13 @@ import { playMechanicalClick, playLevelUpChime } from '../utils/audio';
 interface GeminiAiHarnessModalProps {
   onClose: () => void;
   initialPrompt?: string;
+  athleteContext?: {
+    athleteName?: string;
+    streakCount?: number;
+    recentPace?: string;
+    weeklyDistanceKm?: number;
+    todayActivitiesSummary?: string;
+  };
 }
 
 const PRESETS = [
@@ -29,7 +36,7 @@ const PRESETS = [
     id: 'briefing',
     label: '⚡ Pre-Run Briefing',
     icon: Flame,
-    prompt: 'Synthesize a high-energy, 15-second pre-run tactical directive for Sughosh before a 10km morning tempo run. Infuse Arne Slot high-tempo pressing intensity and Indian Armed Forces resolve.'
+    prompt: 'Synthesize a high-energy, 15-second pre-run tactical directive for my 10km morning tempo run. Infuse Arne Slot high-tempo pressing intensity and Indian Armed Forces resolve.'
   },
   {
     id: 'excuse',
@@ -41,7 +48,7 @@ const PRESETS = [
     id: 'captions',
     label: '📸 Social Captions',
     icon: Sparkles,
-    prompt: 'Generate 3 high-impact social captions for an 8.5 km run completed in 39 mins (4:35/km pace). Categories: 1) Anfield Banter, 2) Indian Armed Forces Grit, 3) Minimalist Athlete Telemetry.'
+    prompt: 'Generate 3 high-impact social captions for my latest workout. Categories: 1) Anfield Banter, 2) Indian Armed Forces Grit, 3) Minimalist Athlete Telemetry.'
   },
   {
     id: 'nutrition',
@@ -57,18 +64,21 @@ const PRESETS = [
   }
 ];
 
-export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({ onClose, initialPrompt }) => {
-  const [apiKey, setApiKey] = useState<string>(() => {
-    if (typeof localStorage !== 'undefined' && localStorage.getItem('gemini_api_key')) {
-      return localStorage.getItem('gemini_api_key')!;
-    }
+export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({
+  onClose,
+  initialPrompt,
+  athleteContext
+}) => {
+  const [customKey, setCustomKey] = useState<string>(() => {
     try {
-      return (import.meta as any).env?.VITE_GEMINI_API_KEY || '';
+      return typeof localStorage !== 'undefined' ? (localStorage.getItem('gemini_api_key') || '') : '';
     } catch {
       return '';
     }
   });
-  const [tempKey, setTempKey] = useState<string>(apiKey);
+  const [tempKey, setTempKey] = useState<string>(customKey);
+  const effectiveApiKey = GeminiAiService.getEffectiveApiKey(customKey);
+  const hasBuiltInKey = GeminiAiService.hasBuiltInKey();
   const [showKeyInput, setShowKeyInput] = useState<boolean>(false);
   const [showTuning, setShowTuning] = useState<boolean>(false);
   const [model, setModel] = useState<string>('gemini-3.5-flash-lite');
@@ -83,39 +93,35 @@ export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({ onCl
   const [copied, setCopied] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
 
-  useEffect(() => {
-    if (apiKey) {
-      localStorage.setItem('gemini_api_key', apiKey.trim());
-      setTempKey(apiKey.trim());
-    }
-  }, [apiKey]);
+  const activeAthleteContext = {
+    athleteName: athleteContext?.athleteName || 'Sughosh Dixit',
+    streakCount: athleteContext?.streakCount ?? 14,
+    recentPace: athleteContext?.recentPace || '4:40 /km',
+    weeklyDistanceKm: athleteContext?.weeklyDistanceKm ?? 28.5,
+    todayActivitiesSummary: athleteContext?.todayActivitiesSummary
+  };
 
   const handleRunQuery = async () => {
     if (!prompt.trim() || isLoading) return;
     playMechanicalClick();
     setIsLoading(true);
 
-    // If cloud model is chosen but no API key is present, open key drawer and notify
-    if (!apiKey.trim() && model !== 'on-device') {
+    // If cloud model is chosen but no key is configured anywhere, open key drawer and notify
+    if (!effectiveApiKey && model !== 'on-device') {
       setShowKeyInput(true);
     }
 
     try {
       const res = await GeminiAiService.runHarnessQuery(
         prompt,
-        apiKey.trim(),
+        effectiveApiKey,
         {
           model,
           temperature,
           topP,
           maxOutputTokens: maxTokens
         },
-        {
-          athleteName: 'Sughosh Dixit',
-          streakCount: 14,
-          recentPace: '4:40 /km',
-          weeklyDistanceKm: 28.5
-        }
+        activeAthleteContext
       );
       setResult(res);
       playLevelUpChime();
@@ -164,12 +170,15 @@ export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({ onCl
             <div>
               <div className="flex items-center gap-1.5">
                 <h2 className="text-sm sm:text-base font-extrabold tracking-tight font-display text-white">
-                  Gemini AI
+                  Gemini Coach
                 </h2>
                 <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  {model === 'on-device' ? 'OFFLINE' : 'LIVE'}
+                  {model === 'on-device' || !effectiveApiKey ? 'ON-DEVICE' : 'LIVE CLOUD'}
                 </span>
               </div>
+              <p className="text-[10px] text-zinc-400 hidden sm:block">
+                Coached for {activeAthleteContext.athleteName} · {activeAthleteContext.streakCount}d streak · {activeAthleteContext.recentPace}
+              </p>
             </div>
           </div>
 
@@ -177,14 +186,16 @@ export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({ onCl
             <button
               onClick={() => setShowKeyInput(!showKeyInput)}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
-                apiKey
+                effectiveApiKey
                   ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25'
                   : 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
               }`}
               title="Configure Google Gemini API Key"
             >
               <Key size={12} />
-              <span className="hidden xs:inline">{apiKey ? 'API Key Active' : 'API Key'}</span>
+              <span className="hidden xs:inline">
+                {customKey.trim() ? 'Custom Key' : hasBuiltInKey ? 'Cloud Key Active' : 'Add Key'}
+              </span>
             </button>
             <button
               onClick={onClose}
@@ -202,7 +213,11 @@ export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({ onCl
             <div className="flex items-center justify-between text-xs text-zinc-300">
               <div className="flex items-center gap-1.5 font-bold text-white text-[11px]">
                 <Key size={13} className="text-[#CCFF00]" />
-                <span>Google Gemini API Key</span>
+                <span>
+                  {hasBuiltInKey
+                    ? 'Built-in Cloud Key Active (Optionally Override)'
+                    : 'Google Gemini API Key'}
+                </span>
               </div>
               <a
                 href="https://aistudio.google.com/app/apikey"
@@ -218,14 +233,15 @@ export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({ onCl
                 type="password"
                 value={tempKey}
                 onChange={(e) => setTempKey(e.target.value)}
-                placeholder="Paste AIzaSy... key"
+                placeholder={hasBuiltInKey ? 'Using built-in app key (paste to override)...' : 'Paste Gemini API key...'}
                 className="flex-1 bg-black/50 border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#CCFF00] font-mono"
               />
               <button
                 onClick={() => {
-                  setApiKey(tempKey.trim());
-                  if (tempKey.trim()) {
-                    localStorage.setItem('gemini_api_key', tempKey.trim());
+                  const trimmed = tempKey.trim();
+                  setCustomKey(trimmed);
+                  if (trimmed) {
+                    localStorage.setItem('gemini_api_key', trimmed);
                     setShowKeyInput(false);
                   }
                 }}
@@ -233,16 +249,16 @@ export const GeminiAiHarnessModal: React.FC<GeminiAiHarnessModalProps> = ({ onCl
               >
                 Save
               </button>
-              {apiKey && (
+              {customKey && (
                 <button
                   onClick={() => {
-                    setApiKey('');
+                    setCustomKey('');
                     setTempKey('');
                     localStorage.removeItem('gemini_api_key');
                   }}
                   className="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold text-xs border border-rose-500/20 transition cursor-pointer shrink-0"
                 >
-                  Clear
+                  Reset
                 </button>
               )}
             </div>

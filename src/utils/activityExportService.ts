@@ -11,6 +11,8 @@ export interface VideoExportOptions {
   scrimOpacity?: number; // 0 to 1
   mapTheme?: 'satellite' | 'dark' | 'mesh';
   mapOpacity?: number; // 0 to 1
+  showTelemetry?: boolean;
+  showQuote?: boolean;
   instagramReelReady?: boolean; // includes clean stereo audio carrier for Instagram music overlay
   onProgress?: (percent: number) => void;
 }
@@ -379,8 +381,25 @@ export class ActivityExportService {
     const startTime = performance.now();
     const onProgress = options.onProgress;
 
-    // Optional user quote
+    // Visual & HUD options from Studio
+    const showTelemetry = options.showTelemetry !== false;
+    const showQuote = options.showQuote !== false;
+    const mapTheme = options.mapTheme || 'dark';
+    const scrimOpacity = options.scrimOpacity ?? 0.55;
+    const mapOpacity = options.mapOpacity ?? 0.7;
     const quoteText = options.quote || '"Discipline equals freedom."';
+
+    // Preload optional photo backdrop so canvas export mirrors live Studio preview
+    let loadedPhoto: HTMLImageElement | null = null;
+    if (options.photoUrl) {
+      loadedPhoto = await new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = options.photoUrl!;
+      });
+    }
 
     return new Promise((resolve, reject) => {
       recorder.onstop = () => {
@@ -422,19 +441,43 @@ export class ActivityExportService {
 
         // 1. Background
         const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-        bgGrad.addColorStop(0, '#060a12');
-        bgGrad.addColorStop(0.5, '#0b111e');
+        bgGrad.addColorStop(0, mapTheme === 'satellite' ? '#071420' : '#060a12');
+        bgGrad.addColorStop(0.5, mapTheme === 'mesh' ? '#0d1828' : '#0b111e');
         bgGrad.addColorStop(1, '#05070c');
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, width, height);
 
-        // 2. High-precision Subtle Grid Matrix
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+        if (loadedPhoto) {
+          ctx.save();
+          const imgRatio = loadedPhoto.width / Math.max(1, loadedPhoto.height);
+          const canvasRatio = width / height;
+          let drawW = width;
+          let drawH = height;
+          let drawX = 0;
+          let drawY = 0;
+          if (imgRatio > canvasRatio) {
+            drawW = height * imgRatio;
+            drawX = (width - drawW) / 2;
+          } else {
+            drawH = width / imgRatio;
+            drawY = (height - drawH) / 2;
+          }
+          ctx.drawImage(loadedPhoto, drawX, drawY, drawW, drawH);
+          ctx.fillStyle = `rgba(6, 10, 18, ${Math.max(0.1, Math.min(0.95, scrimOpacity))})`;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+        } else if (mapTheme === 'satellite') {
+          ctx.fillStyle = `rgba(14, 116, 144, ${Math.max(0.08, mapOpacity * 0.25)})`;
+          ctx.fillRect(0, 0, width, height);
+        }
+
+        // 2. High-precision Subtle Grid Matrix / Mesh
+        ctx.fillStyle = mapTheme === 'mesh' ? 'rgba(204, 255, 0, 0.08)' : 'rgba(255, 255, 255, 0.03)';
         const dotGap = Math.round(40 * scale);
         for (let x = 20 * scale; x < width; x += dotGap) {
           for (let y = 20 * scale; y < height; y += dotGap) {
             ctx.beginPath();
-            ctx.arc(x, y, 1.5 * scale, 0, Math.PI * 2);
+            ctx.arc(x, y, (mapTheme === 'mesh' ? 2 : 1.5) * scale, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -581,100 +624,104 @@ export class ActivityExportService {
         }
 
         // 6. Primary Live Telemetry Card (Glassmorphic)
-        const hudY = height - 540 * scale;
-        const hudH = 340 * scale;
-        const hudW = width - 120 * scale;
-        const hudX = 60 * scale;
+        if (showTelemetry) {
+          const hudY = height - 540 * scale;
+          const hudH = 340 * scale;
+          const hudW = width - 120 * scale;
+          const hudX = 60 * scale;
 
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-        ctx.lineWidth = 2 * scale;
-        ctx.beginPath();
-        ctx.roundRect(hudX, hudY, hudW, hudH, 28 * scale);
-        ctx.fill();
-        ctx.stroke();
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.lineWidth = 2 * scale;
+          ctx.beginPath();
+          ctx.roundRect(hudX, hudY, hudW, hudH, 28 * scale);
+          ctx.fill();
+          ctx.stroke();
 
-        // Left Accent neon bar
-        ctx.fillStyle = workout.color || '#FC5200';
-        ctx.beginPath();
-        ctx.roundRect(hudX, hudY, 10 * scale, hudH, 5 * scale);
-        ctx.fill();
+          // Left Accent neon bar
+          ctx.fillStyle = workout.color || '#FC5200';
+          ctx.beginPath();
+          ctx.roundRect(hudX, hudY, 10 * scale, hudH, 5 * scale);
+          ctx.fill();
 
-        // Activity Title inside HUD
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `900 ${Math.round(36 * scale)}px "Montserrat", sans-serif`;
-        const titleText = workout.title.length > 26 ? workout.title.substring(0, 24) + '...' : workout.title;
-        ctx.fillText(titleText, hudX + 36 * scale, hudY + 56 * scale);
+          // Activity Title inside HUD
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `900 ${Math.round(36 * scale)}px "Montserrat", sans-serif`;
+          const titleText = workout.title.length > 26 ? workout.title.substring(0, 24) + '...' : workout.title;
+          ctx.fillText(titleText, hudX + 36 * scale, hudY + 56 * scale);
 
-        // Precise Odometer Distance (True cumulative geodetic Haversine)
-        const activeIdx = Math.min(routePoints.length - 1, Math.floor(progress * (routePoints.length - 1)));
-        const liveDistNum = routePoints.length > 0 ? cumDists[activeIdx] : (progress * finalCalculatedDist);
-        const liveDistStr = liveDistNum.toFixed(2);
+          // Precise Odometer Distance (True cumulative geodetic Haversine)
+          const activeIdx = Math.min(routePoints.length - 1, Math.floor(progress * (routePoints.length - 1)));
+          const liveDistNum = routePoints.length > 0 ? cumDists[activeIdx] : (progress * finalCalculatedDist);
+          const liveDistStr = liveDistNum.toFixed(2);
 
-        // Odometer Box with Tabular Numerals
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = `800 ${Math.round(18 * scale)}px monospace`;
-        ctx.fillText('LIVE DISTANCE', hudX + 36 * scale, hudY + 104 * scale);
+          // Odometer Box with Tabular Numerals
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = `800 ${Math.round(18 * scale)}px monospace`;
+          ctx.fillText('LIVE DISTANCE', hudX + 36 * scale, hudY + 104 * scale);
 
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `900 ${Math.round(58 * scale)}px monospace`;
-        // Tabular slot rendering to prevent character jumping
-        const distStartX = hudX + 36 * scale;
-        const charStep = 36 * scale;
-        for (let c = 0; c < liveDistStr.length; c++) {
-          ctx.fillText(liveDistStr[c], distStartX + c * charStep, hudY + 172 * scale);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `900 ${Math.round(58 * scale)}px monospace`;
+          // Tabular slot rendering to prevent character jumping
+          const distStartX = hudX + 36 * scale;
+          const charStep = 36 * scale;
+          for (let c = 0; c < liveDistStr.length; c++) {
+            ctx.fillText(liveDistStr[c], distStartX + c * charStep, hudY + 172 * scale);
+          }
+
+          ctx.fillStyle = '#CCFF00';
+          ctx.font = `800 ${Math.round(26 * scale)}px "Montserrat", sans-serif`;
+          ctx.fillText(workout.sport === 'Calisthenics' ? 'REPS' : 'KM', distStartX + (liveDistStr.length * charStep) + 12 * scale, hudY + 170 * scale);
+
+          // Secondary Metrics: Dynamic Elapsed Time & Pace
+          const curSecs = Math.floor(progress * totalSecs);
+          const curMinStr = Math.floor(curSecs / 60).toString().padStart(2, '0');
+          const curSecStr = (curSecs % 60).toString().padStart(2, '0');
+          const liveTime = `${curMinStr}:${curSecStr}`;
+
+          const subMetricsY = hudY + 230 * scale;
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = `800 ${Math.round(16 * scale)}px monospace`;
+          ctx.fillText('MOVING TIME', hudX + 36 * scale, subMetricsY);
+          ctx.fillText('AVG PACE', hudX + 340 * scale, subMetricsY);
+          ctx.fillText('ELEVATION', hudX + 640 * scale, subMetricsY);
+
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = `900 ${Math.round(32 * scale)}px monospace`;
+          ctx.fillText(liveTime, hudX + 36 * scale, subMetricsY + 40 * scale);
+
+          ctx.fillStyle = '#ff8952';
+          ctx.fillText(workout.pace, hudX + 340 * scale, subMetricsY + 40 * scale);
+
+          ctx.fillStyle = '#10b981';
+          const curElev = routePoints[activeIdx]?.altitude ? Math.round(routePoints[activeIdx].altitude!) : 185;
+          ctx.fillText(`+${curElev}m`, hudX + 640 * scale, subMetricsY + 40 * scale);
         }
 
-        ctx.fillStyle = '#CCFF00';
-        ctx.font = `800 ${Math.round(26 * scale)}px "Montserrat", sans-serif`;
-        ctx.fillText(workout.sport === 'Calisthenics' ? 'REPS' : 'KM', distStartX + (liveDistStr.length * charStep) + 12 * scale, hudY + 170 * scale);
-
-        // Secondary Metrics: Dynamic Elapsed Time & Pace
-        const curSecs = Math.floor(progress * totalSecs);
-        const curMinStr = Math.floor(curSecs / 60).toString().padStart(2, '0');
-        const curSecStr = (curSecs % 60).toString().padStart(2, '0');
-        const liveTime = `${curMinStr}:${curSecStr}`;
-
-        const subMetricsY = hudY + 230 * scale;
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = `800 ${Math.round(16 * scale)}px monospace`;
-        ctx.fillText('MOVING TIME', hudX + 36 * scale, subMetricsY);
-        ctx.fillText('AVG PACE', hudX + 340 * scale, subMetricsY);
-        ctx.fillText('ELEVATION', hudX + 640 * scale, subMetricsY);
-
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = `900 ${Math.round(32 * scale)}px monospace`;
-        ctx.fillText(liveTime, hudX + 36 * scale, subMetricsY + 40 * scale);
-
-        ctx.fillStyle = '#ff8952';
-        ctx.fillText(workout.pace, hudX + 340 * scale, subMetricsY + 40 * scale);
-
-        ctx.fillStyle = '#10b981';
-        const curElev = routePoints[activeIdx]?.altitude ? Math.round(routePoints[activeIdx].altitude!) : 185;
-        ctx.fillText(`+${curElev}m`, hudX + 640 * scale, subMetricsY + 40 * scale);
-
         // 7. Motivational Bottom Quote Box
-        const quoteY = height - 165 * scale;
-        const quoteH = 115 * scale;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
-        ctx.strokeStyle = 'rgba(204, 255, 0, 0.3)';
-        ctx.lineWidth = 1.5 * scale;
-        ctx.beginPath();
-        ctx.roundRect(60 * scale, quoteY, width - 120 * scale, quoteH, 20 * scale);
-        ctx.fill();
-        ctx.stroke();
+        if (showQuote) {
+          const quoteY = height - 165 * scale;
+          const quoteH = 115 * scale;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+          ctx.strokeStyle = 'rgba(204, 255, 0, 0.3)';
+          ctx.lineWidth = 1.5 * scale;
+          ctx.beginPath();
+          ctx.roundRect(60 * scale, quoteY, width - 120 * scale, quoteH, 20 * scale);
+          ctx.fill();
+          ctx.stroke();
 
-        ctx.fillStyle = '#CCFF00';
-        ctx.fillRect(60 * scale, quoteY, 6 * scale, quoteH);
+          ctx.fillStyle = '#CCFF00';
+          ctx.fillRect(60 * scale, quoteY, 6 * scale, quoteH);
 
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = `italic 700 ${Math.round(20 * scale)}px "Montserrat", sans-serif`;
-        const displayQuote = quoteText.length > 55 ? quoteText.substring(0, 52) + '...' : quoteText;
-        ctx.fillText(displayQuote, 85 * scale, quoteY + 45 * scale);
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = `italic 700 ${Math.round(20 * scale)}px "Montserrat", sans-serif`;
+          const displayQuote = quoteText.length > 55 ? quoteText.substring(0, 52) + '...' : quoteText;
+          ctx.fillText(displayQuote, 85 * scale, quoteY + 45 * scale);
 
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = `600 ${Math.round(15 * scale)}px monospace`;
-        ctx.fillText(`⚡ Logged by ${athleteName} • Made with intention doing Kuchh Bhii 😉`, 85 * scale, quoteY + 85 * scale);
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = `600 ${Math.round(15 * scale)}px monospace`;
+          ctx.fillText(`⚡ Logged by ${athleteName} • Made with intention doing Kuchh Bhii 😉`, 85 * scale, quoteY + 85 * scale);
+        }
 
         // 8. Bottom Neon Scrub Progress Bar
         ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';

@@ -52,7 +52,38 @@ export interface GeminiHarnessResult {
 const THREAD_STORAGE_KEY = 'kuchh_bhii_ai_chat_thread';
 const THREAD_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour memory window
 
+const DEFAULT_CLOUD_MODEL = 'gemini-3.5-flash-lite';
+
 export class GeminiAiService {
+  /**
+   * Returns any built-in VITE_GEMINI_API_KEY bundled at build time.
+   */
+  public static getBuiltInApiKey(): string {
+    try {
+      return (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_GEMINI_API_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Resolves the effective Gemini API key (custom user key in localStorage takes precedence over built-in key).
+   */
+  public static getEffectiveApiKey(overrideKey?: string): string {
+    if (overrideKey && overrideKey.trim()) return overrideKey.trim();
+    try {
+      const localKey = typeof localStorage !== 'undefined' ? localStorage.getItem('gemini_api_key') : '';
+      if (localKey && localKey.trim()) return localKey.trim();
+    } catch {
+      // Ignore storage access errors
+    }
+    return this.getBuiltInApiKey().trim();
+  }
+
+  public static hasBuiltInKey(): boolean {
+    return this.getBuiltInApiKey().trim().length > 0;
+  }
+
   /**
    * Returns current day speciality, historical milestones, and current football context.
    */
@@ -224,15 +255,12 @@ export class GeminiAiService {
     }
   ): Promise<AiChatMessage> {
     const todayEvents = this.getTodaySpecialityAndEvents();
-    const apiKey =
-      (typeof localStorage !== 'undefined' && localStorage.getItem('gemini_api_key')) ||
-      (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_GEMINI_API_KEY) ||
-      '';
+    const apiKey = this.getEffectiveApiKey();
 
     let responseText = '';
     let badge = '🔴 Anfield Tactical AI';
 
-    // 1. If Gemini API key is present and device is online, call Gemini 1.5 Flash
+    // 1. If Gemini API key is present and device is online, call Gemini cloud model
     if (apiKey && navigator.onLine) {
       try {
         responseText = await this.callGeminiApi(apiKey, userQuery, history, athleteContext, todayEvents);
@@ -302,7 +330,7 @@ Give punchy, highly creative, dynamic answers. Never give boilerplate, robotic, 
     // Add current query
     contents.push({ role: 'user', parts: [{ text: userQuery }] });
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_CLOUD_MODEL}:generateContent?key=${apiKey}`;
     const resp = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -398,8 +426,8 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
       };
     }
 
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const dispatchModelRequest = async (targetModel: string) => {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${apiKey}`;
       const payload: any = {
         contents: [
           {
@@ -420,11 +448,22 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
         };
       }
 
-      const resp = await fetch(url, {
+      return fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
+    };
+
+    try {
+      let activeModel = model;
+      let resp = await dispatchModelRequest(activeModel);
+
+      // Transparently fail over to Flash-Lite if another cloud model hits temporary capacity (503) or retirement (404)
+      if (!resp.ok && (resp.status === 503 || resp.status === 404) && activeModel !== DEFAULT_CLOUD_MODEL) {
+        activeModel = DEFAULT_CLOUD_MODEL;
+        resp = await dispatchModelRequest(activeModel);
+      }
 
       const latencyMs = Math.round(performance.now() - t0);
 
@@ -437,18 +476,18 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
           errDetail = await resp.text();
         }
 
-        let userFriendlyError = `Error calling ${model} (${resp.status}): ${errDetail}`;
+        let userFriendlyError = `Error calling ${activeModel} (${resp.status}): ${errDetail}`;
         if (resp.status === 400 && errDetail.toLowerCase().includes('api_key_invalid')) {
           userFriendlyError = `🔑 Invalid Google Gemini API Key. Please verify your key at https://aistudio.google.com/app/apikey.`;
         } else if (resp.status === 404) {
-          userFriendlyError = `Model "${model}" not found on Google Gemini API v1beta. Try switching to "gemini-1.5-flash" or "gemini-1.5-pro".`;
+          userFriendlyError = `Model "${activeModel}" not found on Google Gemini API v1beta. Try switching to "${DEFAULT_CLOUD_MODEL}".`;
         } else if (resp.status === 429) {
           userFriendlyError = `⏳ Google Gemini API Rate Limit / Quota exceeded. Please wait a moment or check your API quotas.`;
         }
 
         return {
           text: userFriendlyError,
-          modelUsed: model,
+          modelUsed: activeModel,
           latencyMs,
           estimatedPromptTokens: Math.round(userPrompt.length / 4) + 120,
           estimatedOutputTokens: 0,
@@ -468,7 +507,7 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
 
       return {
         text: outputText,
-        modelUsed: model,
+        modelUsed: activeModel === model ? activeModel : `${activeModel} (failover from ${model})`,
         latencyMs,
         estimatedPromptTokens: promptTokens,
         estimatedOutputTokens: outputTokens,

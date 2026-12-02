@@ -1902,6 +1902,9 @@ export function Community({
                           <img
                             src={displayPhoto}
                             alt="Activity training"
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none"
+                            }}
                             className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                           />
                           <Maximize2
@@ -1919,6 +1922,9 @@ export function Community({
                             <img
                               src={post.photos?.[1] || pitchPhoto}
                               alt="Activity second shot"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none"
+                              }}
                               className="h-full w-full object-cover"
                             />
                             <Maximize2
@@ -2642,6 +2648,9 @@ export function MapsEngine({ toast }: { toast: (message: string) => void }) {
                   <img
                     src={fieldPhoto}
                     alt="Aerial football field used as illustrative replay terrain, not live satellite tiles"
+                    onError={(e) => {
+                      e.currentTarget.style.display = "none"
+                    }}
                     className="absolute inset-0 h-full w-full object-cover opacity-35"
                   />
                   <div className="absolute inset-0 bg-linear-to-t from-background via-background/20 to-transparent" />
@@ -2913,6 +2922,9 @@ function MapLayerStudio() {
             <img
               src={photo || pitchPhoto}
               alt="Workout background for route overlay"
+              onError={(e) => {
+                e.currentTarget.style.display = "none"
+              }}
               className="absolute inset-0 h-full w-full object-cover"
             />
           )}

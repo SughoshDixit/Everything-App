@@ -60,6 +60,35 @@ export function formatPace(distanceKm: number, durationSeconds: number): string 
 }
 
 /**
+ * Compares any workout/activity date string ("YYYY-MM-DD", "Dec 2, 2026", ISO) against a target calendar date.
+ */
+export function isSameCalendarDay(dateStr?: string | null, targetDate: Date = new Date()): boolean {
+  if (!dateStr) return false;
+  const trimmed = dateStr.trim();
+  const targetYear = targetDate.getFullYear();
+  const targetMonth = targetDate.getMonth();
+  const targetDay = targetDate.getDate();
+
+  // Fast path for ISO YYYY-MM-DD strings (interpreted in local calendar components)
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (isoMatch) {
+    return (
+      Number(isoMatch[1]) === targetYear &&
+      Number(isoMatch[2]) - 1 === targetMonth &&
+      Number(isoMatch[3]) === targetDay
+    );
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return (
+    parsed.getFullYear() === targetYear &&
+    parsed.getMonth() === targetMonth &&
+    parsed.getDate() === targetDay
+  );
+}
+
+/**
  * Calculates cumulative positive elevation gain in meters.
  */
 export function calculateElevationGain(points: GpsLocationPoint[]): number {

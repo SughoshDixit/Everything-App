@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useMemo, lazy, Suspense } from "react"
 import { AUTHENTIC_STRAVA_POSTS } from "../data/authenticStravaData"
-import { generateRouteSvgPath } from "../utils/milestonesTracker"
+import { generateRouteSvgPath, isSameCalendarDay } from "../utils/milestonesTracker"
 import {
   Armor,
   Community,
@@ -419,7 +419,8 @@ function AppShell() {
     () => Number(localStorage.getItem("everything-weekly-goal")) || 75,
   )
   const [goalDraft, setGoalDraft] = useState(String(weeklyGoal))
-  const page = location.pathname
+  const rawPage = location.pathname
+  const page = rawPage.endsWith("/index.html") ? "/playbook" : rawPage
   const activities = page === "/activities"
   const playbook = page === "/" || page === "/playbook"
   const corePage =
@@ -438,6 +439,12 @@ function AppShell() {
       "/portfolio",
       "/settings",
     ].includes(page)
+
+  useEffect(() => {
+    if (rawPage.endsWith("/index.html")) {
+      navigate("/playbook", { replace: true })
+    }
+  }, [rawPage, navigate])
 
   useEffect(() => {
     if (!toast) return
@@ -552,6 +559,60 @@ function AppShell() {
       return stravaPosts.map((p, idx) => buildWorkoutFromStravaPost(p, idx));
     }
     return workouts;
+  }, [stravaPosts])
+
+  const activeStreak = useMemo(() => {
+    if (currentProfile === "women") return stats.womenStreak || milestones.currentStreakDays || 14
+    if (currentProfile === "couple") return stats.coupleStreak || milestones.currentStreakDays || 14
+    return stats.menStreak || milestones.currentStreakDays || 14
+  }, [currentProfile, stats, milestones])
+
+  const todayFormatted = useMemo(
+    () =>
+      new Date().toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      }),
+    [],
+  )
+
+  const todayDistanceKm = useMemo(() => {
+    const gpsDist = gpsActivities
+      .filter((a) => isSameCalendarDay(a.date))
+      .reduce((acc, a) => acc + (a.distanceKm || 0), 0)
+    const postDist = stravaPosts
+      .filter((p) => !p.gpsActivity && isSameCalendarDay(p.date))
+      .reduce((acc, p) => acc + (p.totalDistanceKm || 0), 0)
+    return Number((gpsDist + postDist).toFixed(2))
+  }, [gpsActivities, stravaPosts])
+
+  const recentPaceFormatted = useMemo(() => {
+    const latestRun = stravaPosts.find((p) => p.sportType === "run" && p.avgPaceMinKm)
+    if (latestRun?.avgPaceMinKm) return latestRun.avgPaceMinKm
+    if (milestones.fastest1kRunSeconds) {
+      return `${Math.floor(milestones.fastest1kRunSeconds / 60)}:${String(milestones.fastest1kRunSeconds % 60).padStart(2, "0")} /km`
+    }
+    return "4:52 /km"
+  }, [stravaPosts, milestones])
+
+  const weeklySummaryStats = useMemo(() => {
+    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+    const recentPosts = stravaPosts.filter((p) => (p.timestamp || 0) >= sevenDaysAgo)
+    const source = recentPosts.length > 0 ? recentPosts : stravaPosts.slice(0, 7)
+    const distKm = source.reduce((acc, p) => acc + (p.totalDistanceKm || 0), 0)
+    const totalMins = source.reduce((acc, p) => acc + (p.totalMoveMinutes || 0), 0)
+    const hours = Math.floor(totalMins / 60)
+    const mins = Math.round(totalMins % 60)
+    const prCount = stravaPosts.reduce((acc, p) => acc + (p.recordBadges?.length || 0), 0)
+    return {
+      isCurrentWeek: recentPosts.length > 0,
+      distanceKm: distKm > 0 ? distKm.toFixed(1) : "0.0",
+      hours: String(hours),
+      minsLabel: `h ${mins}m`,
+      prCount: String(prCount || 3),
+    }
   }, [stravaPosts])
 
   return (
@@ -740,25 +801,34 @@ function AppShell() {
               kuchh bhii<span className="text-primary">.</span>
             </span>
           </NavLink>
-          <div className="flex items-center gap-2 sm:gap-4">
+          <div className="flex items-center gap-1.5 sm:gap-4">
             <button
               onClick={() => setSkillTreeOpen(true)}
-              className="flex items-center gap-1.5 rounded-full border border-[#fc4c02]/30 bg-gradient-to-r from-[#fc4c02]/15 to-[#CCFF00]/10 px-2 sm:px-2.5 py-1 text-[9px] font-bold tracking-[0.06em] text-[#ff8952] hover:brightness-110 transition cursor-pointer shadow-sm shrink-0"
-              title="Duo Co-Op Flame: 14-day joint consistency"
+              className="flex items-center gap-1 rounded-full border border-[#fc4c02]/30 bg-gradient-to-r from-[#fc4c02]/15 to-[#CCFF00]/10 px-2 sm:px-2.5 py-1 text-[9px] font-bold tracking-[0.06em] text-[#ff8952] hover:brightness-110 transition cursor-pointer shadow-sm shrink-0"
+              title={`Duo Co-Op Flame: ${activeStreak}-day joint consistency`}
             >
               <Flame size={12} fill="currentColor" className="text-[#FC5200] animate-pulse" />
-              <span>14D</span>
+              <span>{activeStreak}D</span>
               <span className="hidden sm:inline">DUO FLAME</span>
             </button>
             <button
               onClick={() => setShowGeminiHarness(true)}
-              className="flex items-center gap-1.5 rounded-full bg-[#CCFF00] hover:bg-[#b8e600] px-2.5 sm:px-3 py-1 text-[10px] sm:text-xs font-black tracking-wider text-black shadow-md shadow-[#CCFF00]/25 active:scale-95 transition cursor-pointer font-mono shrink-0"
-              title="Open Gemini AI Interactive Test Harness"
+              className="flex items-center gap-1 rounded-full bg-[#CCFF00] hover:bg-[#b8e600] px-2.5 sm:px-3 py-1 text-[10px] sm:text-xs font-black tracking-wider text-black shadow-md shadow-[#CCFF00]/25 active:scale-95 transition cursor-pointer font-mono shrink-0"
+              title="Open Gemini AI Coach"
               aria-label="Open Gemini AI"
             >
               <Sparkles size={12} fill="currentColor" />
-              <span className="hidden sm:inline">AI HARNESS</span>
+              <span className="hidden sm:inline">GEMINI AI</span>
               <span className="sm:hidden font-extrabold">AI</span>
+            </button>
+            <button
+              onClick={() => setActivityLauncherOpen(true)}
+              className="flex sm:hidden items-center gap-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-2.5 py-1 text-[10px] font-bold text-white active:scale-95 transition shrink-0 cursor-pointer"
+              title="Log Activity or Start GPS"
+              aria-label="Log Activity"
+            >
+              <Plus size={12} />
+              <span>Log</span>
             </button>
             <div className="relative shrink-0">
               <button
@@ -808,7 +878,7 @@ function AppShell() {
             <div>
               <div className="mb-2 flex items-center gap-2 text-[9px] font-medium uppercase tracking-[0.15em] text-muted-foreground">
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                Thursday, October 1, 2026
+                {todayFormatted}
               </div>
               <h1 className="font-display text-[29px] font-extrabold leading-tight sm:text-[34px]">
                 {activities ? (
@@ -973,9 +1043,9 @@ function AppShell() {
               )}
               <AiCoachBriefingCard
                 athleteName={currentProfile === "women" ? "Shreya" : "Sughosh"}
-                streakCount={14}
-                weeklyDistanceKm={milestones.longestRunKm || 18.5}
-                recentPace={milestones.fastest1kRunSeconds ? `${Math.floor(milestones.fastest1kRunSeconds / 60)}:${String(milestones.fastest1kRunSeconds % 60).padStart(2, '0')} /km` : "4:52 /km"}
+                streakCount={activeStreak}
+                weeklyDistanceKm={Number(weeklySummaryStats.distanceKm) || milestones.longestRunKm || 18.5}
+                recentPace={recentPaceFormatted}
                 onQuickAction={(action) => {
                   if (action === "run") setGpsModalActivityType("run")
                   else if (action === "football") navigate("/football")
@@ -984,9 +1054,11 @@ function AppShell() {
               />
               <MorningStandupCard
                 currentProfile={currentProfile}
-                streakCount={14}
+                streakCount={activeStreak}
                 completedHabitsCount={routines.filter(r => r.completed).length}
                 totalHabitsCount={routines.length}
+                todayDistanceKm={todayDistanceKm}
+                dailyDistanceGoalKm={Math.max(5, Math.round((weeklyGoal / 7) * 10) / 10)}
                 onQuickAction={(action) => {
                   if (action === "run") setGpsModalActivityType("run")
                   else if (action === "football") navigate("/football")
@@ -1011,7 +1083,7 @@ function AppShell() {
           ) : page === "/maps" ? (
             <MapsEngine toast={setToast} />
           ) : page === "/studio" ? (
-            <Studio toast={setToast} />
+            <Studio toast={setToast} workoutsList={allWorkouts} />
           ) : page === "/fithub" ? (
             <GoogleFitHomeDashboard
               currentProfile={currentProfile}
@@ -1194,9 +1266,10 @@ function AppShell() {
               <div className="mb-6">
                 <AiCoachBriefingCard
                   athleteName={currentProfile === "women" ? "Shreya" : "Sughosh"}
-                  streakCount={14}
-                  weeklyDistanceKm={milestones.longestRunKm || 64.8}
-                  recentPace={milestones.fastest1kRunSeconds ? `${Math.floor(milestones.fastest1kRunSeconds / 60)}:${String(milestones.fastest1kRunSeconds % 60).padStart(2, '0')} /km` : "4:45 /km"}
+                  streakCount={activeStreak}
+                  weeklyDistanceKm={Number(weeklySummaryStats.distanceKm) || milestones.longestRunKm || 18.5}
+                  recentPace={recentPaceFormatted}
+                  onOpenAiHarness={() => setShowGeminiHarness(true)}
                 />
               </div>
 
@@ -1212,7 +1285,7 @@ function AppShell() {
                         Daily Ledger & Social Media Post
                       </span>
                       <span className="rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-bold text-zinc-300">
-                        {workoutLogs.length + gpsActivities.length} Activities Today
+                        {workoutLogs.filter((w) => isSameCalendarDay(w.date)).length + gpsActivities.filter((a) => isSameCalendarDay(a.date)).length} Today
                       </span>
                     </div>
                     <h4 className="text-sm sm:text-base font-black text-white mt-0.5">
@@ -1251,37 +1324,37 @@ function AppShell() {
               <div className="mb-7 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
                 {[
                   {
-                    label: "DISTANCE THIS WEEK",
-                    value: "64.8",
+                    label: weeklySummaryStats.isCurrentWeek ? "DISTANCE THIS WEEK" : "RECENT VOLUME (7)",
+                    value: weeklySummaryStats.distanceKm,
                     unit: "km",
-                    change: "+12.4%",
+                    change: `Goal ${weeklyGoal}km`,
                     icon: Footprints,
                     color: "text-primary",
-                    detail: "vs. last week",
+                    detail: weeklySummaryStats.isCurrentWeek ? "this week" : "latest sessions",
                   },
                   {
                     label: "TIME IN MOTION",
-                    value: "6",
-                    unit: "h 24m",
-                    change: "+8.2%",
+                    value: weeklySummaryStats.hours,
+                    unit: weeklySummaryStats.minsLabel,
+                    change: "Active block",
                     icon: Clock3,
                     color: "text-[#38bdf8]",
-                    detail: "vs. last week",
+                    detail: weeklySummaryStats.isCurrentWeek ? "this week" : "latest sessions",
                   },
                   {
                     label: "ACTIVITIES",
                     value: String(allWorkouts.length),
                     unit: "sessions",
-                    change: "+2",
+                    change: "Live sync",
                     icon: Activity,
                     color: "text-[#c084fc]",
                     detail: "synced with Firestore",
                   },
                   {
                     label: "PERSONAL RECORDS",
-                    value: "3",
-                    unit: "new PBs",
-                    change: "Your best, yet",
+                    value: weeklySummaryStats.prCount,
+                    unit: "milestones",
+                    change: "All-time archive",
                     icon: Trophy,
                     color: "text-[#e9c959]",
                     detail: "",
@@ -2397,8 +2470,8 @@ function AppShell() {
         <AthleteSkillTreeModal
           isOpen={skillTreeOpen}
           onClose={() => setSkillTreeOpen(false)}
-          streakCount={14}
-          totalDistanceKm={milestones.longestRunKm || 142.8}
+          streakCount={activeStreak}
+          totalDistanceKm={milestones.longestRunKm || Number(weeklySummaryStats.distanceKm) || 142.8}
           athleteName={currentProfile === "women" ? "Shreya" : "Sughosh"}
         />
       )}
@@ -2416,7 +2489,16 @@ function AppShell() {
       )}
 
       {showGeminiHarness && (
-        <GeminiAiHarnessModal onClose={() => setShowGeminiHarness(false)} />
+        <GeminiAiHarnessModal
+          onClose={() => setShowGeminiHarness(false)}
+          athleteContext={{
+            athleteName: currentProfile === "women" ? "Shreya Dixit" : "Sughosh Dixit",
+            streakCount: activeStreak,
+            recentPace: recentPaceFormatted,
+            weeklyDistanceKm: Number(weeklySummaryStats.distanceKm) || milestones.longestRunKm || 18.5,
+            todayActivitiesSummary: todayDistanceKm > 0 ? `${todayDistanceKm} km logged today` : undefined,
+          }}
+        />
       )}
       </Suspense>
 
@@ -2961,13 +3043,14 @@ function Performance({ open }: { open: () => void }) {
     </div>
   )
 }
-function Studio({ toast }: { toast: (message: string) => void }) {
+function Studio({ toast, workoutsList }: { toast: (message: string) => void; workoutsList?: Workout[] }) {
   const { currentProfile } = useAthleteApp()
   const athleteName = currentProfile === "women" ? "Shreya Dixit" : "Sughosh Dixit"
+  const availableWorkouts = workoutsList && workoutsList.length > 0 ? workoutsList : workouts
 
   // Step 1: Activity & Footage
   const [selectedWorkoutIdx, setSelectedWorkoutIdx] = useState(0)
-  const selectedWorkout = workouts[selectedWorkoutIdx] || workouts[0]
+  const selectedWorkout = availableWorkouts[selectedWorkoutIdx] || availableWorkouts[0]
   const routePoints = useMemo(() => getRoutePointsForWorkout(selectedWorkout), [selectedWorkout])
 
   // Precompute cumulative geodetic Haversine distances to prevent numeral jitter
@@ -2992,9 +3075,21 @@ function Studio({ toast }: { toast: (message: string) => void }) {
     layered && studioTransfer.photo ? "Workout photo" : "Dark canvas"
   )
   const [photo, setPhoto] = useState(() => (layered ? studioTransfer.photo : ""))
+  const [loadedPhotoImg, setLoadedPhotoImg] = useState<HTMLImageElement | null>(null)
   const [scrim, setScrim] = useState(55)
   const [mapOpacity, setMapOpacity] = useState(() => (layered ? studioTransfer.opacity : 70))
   const photoInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!photo) {
+      setLoadedPhotoImg(null)
+      return
+    }
+    const img = new Image()
+    img.onload = () => setLoadedPhotoImg(img)
+    img.onerror = () => setLoadedPhotoImg(null)
+    img.src = photo
+  }, [photo])
 
   // Step 2: HUD & Telemetry
   const [quote, setQuote] = useState("The only way out is through.")
@@ -3045,25 +3140,42 @@ function Studio({ toast }: { toast: (message: string) => void }) {
 
     // 1. Background
     const bgGrad = ctx.createLinearGradient(0, 0, w, h)
-    bgGrad.addColorStop(0, "#080c14")
-    bgGrad.addColorStop(0.5, "#0f172a")
+    bgGrad.addColorStop(0, background === "Satellite" ? "#071420" : "#080c14")
+    bgGrad.addColorStop(0.5, background === "Route mesh" ? "#0d1828" : "#0f172a")
     bgGrad.addColorStop(1, "#05070c")
     ctx.fillStyle = bgGrad
     ctx.fillRect(0, 0, w, h)
 
-    // Satellite or photo overlay
-    if (background === "Satellite" && mapOpacity > 0) {
+    // Photo, Satellite, or Route Mesh overlay
+    if (background === "Workout photo" && loadedPhotoImg) {
+      const imgRatio = loadedPhotoImg.width / Math.max(1, loadedPhotoImg.height)
+      const canvasRatio = w / h
+      let drawW = w
+      let drawH = h
+      let drawX = 0
+      let drawY = 0
+      if (imgRatio > canvasRatio) {
+        drawW = h * imgRatio
+        drawX = (w - drawW) / 2
+      } else {
+        drawH = w / imgRatio
+        drawY = (h - drawH) / 2
+      }
+      ctx.drawImage(loadedPhotoImg, drawX, drawY, drawW, drawH)
+      ctx.fillStyle = `rgba(6, 10, 18, ${Math.max(0.1, Math.min(0.95, scrim / 100))})`
+      ctx.fillRect(0, 0, w, h)
+    } else if (background === "Satellite" && mapOpacity > 0) {
       ctx.fillStyle = `rgba(14, 116, 144, ${mapOpacity / 400})`
       ctx.fillRect(0, 0, w, h)
     }
 
-    // Dot Matrix Pattern
-    ctx.fillStyle = "rgba(255, 255, 255, 0.04)"
+    // Dot Matrix / Route Mesh Pattern
+    ctx.fillStyle = background === "Route mesh" ? "rgba(204, 255, 0, 0.08)" : "rgba(255, 255, 255, 0.04)"
     const dotStep = Math.round(18 * scale)
     for (let x = 10 * scale; x < w; x += dotStep) {
       for (let y = 10 * scale; y < h; y += dotStep) {
         ctx.beginPath()
-        ctx.arc(x, y, 0.8 * scale, 0, Math.PI * 2)
+        ctx.arc(x, y, (background === "Route mesh" ? 1.1 : 0.8) * scale, 0, Math.PI * 2)
         ctx.fill()
       }
     }
@@ -3277,7 +3389,7 @@ function Studio({ toast }: { toast: (message: string) => void }) {
 
       ctx.fillStyle = "#94a3b8"
       ctx.font = `600 ${Math.round(6.5 * scale)}px monospace`
-      ctx.fillText(`⚡ Made with intention doing Kuchh Bhii by Sughosh 😉`, qX + 10 * scale, qY + 34 * scale)
+      ctx.fillText(`⚡ Logged by ${athleteName} • Kuchh Bhii`, qX + 10 * scale, qY + 34 * scale)
     }
 
     // 6. Bottom Scrub Line
@@ -3285,7 +3397,7 @@ function Studio({ toast }: { toast: (message: string) => void }) {
     ctx.fillRect(0, h - 5 * scale, w, 5 * scale)
     ctx.fillStyle = "#CCFF00"
     ctx.fillRect(0, h - 5 * scale, w * ratio, 5 * scale)
-  }, [progress, selectedWorkout, background, photo, scrim, mapOpacity, quote, showTelemetry, showQuote, routePoints, cumDists, finalDistKm])
+  }, [progress, selectedWorkout, background, photo, loadedPhotoImg, athleteName, scrim, mapOpacity, quote, showTelemetry, showQuote, routePoints, cumDists, finalDistKm])
 
   // Export handling
   async function exportArt(video: boolean) {
@@ -3304,6 +3416,12 @@ function Studio({ toast }: { toast: (message: string) => void }) {
             resolution: resolution === "4K UHD" ? "4k" : "1080p",
             durationSec: videoDuration,
             quote,
+            photoUrl: background === "Workout photo" ? photo : undefined,
+            scrimOpacity: scrim / 100,
+            mapTheme: background === "Satellite" ? "satellite" : background === "Route mesh" ? "mesh" : "dark",
+            mapOpacity: mapOpacity / 100,
+            showTelemetry,
+            showQuote,
             onProgress: (pct) => setExportProgress(pct)
           }
         )
@@ -3426,7 +3544,7 @@ function Studio({ toast }: { toast: (message: string) => void }) {
               onChange={(e) => setSelectedWorkoutIdx(Number(e.target.value))}
               className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-xs text-white outline-none focus:border-primary/50 cursor-pointer"
             >
-              {workouts.map((w, idx) => (
+              {availableWorkouts.map((w, idx) => (
                 <option key={w.id || idx} value={idx}>
                   {w.sport} • {w.title} ({w.distance} km)
                 </option>

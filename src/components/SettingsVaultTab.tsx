@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { MotivationalQuote } from '../types';
 import { Smartphone, Plus, ChevronDown, ChevronUp, Sparkles, Quote } from 'lucide-react';
+import { GeminiAiService } from '../services/geminiAiService';
 
 interface SettingsVaultTabProps {
   quotes: MotivationalQuote[];
@@ -14,9 +15,15 @@ export const SettingsVaultTab: React.FC<SettingsVaultTabProps> = ({ quotes, onAd
   const [newCategory, setNewCategory] = useState<MotivationalQuote['category']>('discipline');
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState(() => {
-    return localStorage.getItem('gemini_api_key') || '';
+    try {
+      return localStorage.getItem('gemini_api_key') || '';
+    } catch {
+      return '';
+    }
   });
   const [savedGeminiSuccess, setSavedGeminiSuccess] = useState(false);
+  const hasBuiltInCloudKey = GeminiAiService.hasBuiltInKey();
+  const isCloudAiActive = Boolean(geminiApiKey.trim() || hasBuiltInCloudKey);
 
   const handleSaveGeminiKey = (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,18 +93,22 @@ export const SettingsVaultTab: React.FC<SettingsVaultTabProps> = ({ quotes, onAd
             </div>
           </div>
           <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/30">
-            {geminiApiKey ? 'API Key Active' : 'On-Device Synthesizer'}
+            {geminiApiKey.trim()
+              ? 'Custom Key Active ✓'
+              : hasBuiltInCloudKey
+              ? 'Cloud Key Built-In ✓'
+              : 'On-Device Synthesizer'}
           </span>
         </div>
 
         <form onSubmit={handleSaveGeminiKey} className="space-y-3 pt-2">
           <div>
             <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1 font-mono">
-              Gemini API Key (Optional)
+              {hasBuiltInCloudKey ? 'Override Gemini API Key (Optional)' : 'Gemini API Key (Optional)'}
             </label>
             <input
               type="password"
-              placeholder="AIzaSy..."
+              placeholder={hasBuiltInCloudKey ? 'Using built-in cloud key (paste to override)...' : 'AIzaSy...'}
               value={geminiApiKey}
               onChange={(e) => setGeminiApiKey(e.target.value)}
               className="w-full bg-[#0a0d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-primary/50 transition font-mono placeholder:text-muted-foreground/40"
@@ -106,7 +117,9 @@ export const SettingsVaultTab: React.FC<SettingsVaultTabProps> = ({ quotes, onAd
 
           <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
             <span className="text-[11px] text-muted-foreground">
-              Leave blank to use the on-device tactical synthesizer. Get a free key at{' '}
+              {isCloudAiActive
+                ? 'Live Gemini cloud AI is active. Leave blank to use the built-in key or override at '
+                : 'Leave blank to use the on-device tactical synthesizer. Get a free key at '}
               <a
                 href="https://aistudio.google.com/"
                 target="_blank"
