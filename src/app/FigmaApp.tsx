@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, useMemo, lazy, Suspense } from "react"
-import { AUTHENTIC_STRAVA_POSTS } from "../data/authenticStravaData"
-import { generateRouteSvgPath, isSameCalendarDay } from "../utils/milestonesTracker"
+import { computeWeeklyMomentum, generateRouteSvgPath, isSameCalendarDay } from "../utils/milestonesTracker"
 import {
   Armor,
   Community,
@@ -81,7 +80,6 @@ import {
   Map,
   Moon,
   MoreHorizontal,
-  Mountain,
   Music,
   Pause,
   Play,
@@ -136,7 +134,33 @@ function buildWorkoutFromStravaPost(p: any, idx: number): Workout {
   };
 }
 
-const workouts: Workout[] = AUTHENTIC_STRAVA_POSTS.map((p, idx) => buildWorkoutFromStravaPost(p, idx));
+const workouts: Workout[] = [
+  {
+    id: 1000,
+    title: "Cubbon Park Tempo Run",
+    sport: "Running",
+    date: "LATEST",
+    distance: "8.12",
+    time: "38:45",
+    pace: "4:46",
+    color: "#fc4c02",
+    route: "M87 146 L73 132 L70 104 L86 78 L104 74 L115 49 L143 41 L173 50 L181 79 L203 88 L215 110 L210 139 L189 155 L165 161 L143 180 L114 172 L105 151 L87 146 Z",
+    record: "Course Effort",
+    location: "Cubbon Park, Bengaluru",
+  },
+  {
+    id: 1001,
+    title: "Anfield Conditioning Session",
+    sport: "Football",
+    date: "RECENT",
+    distance: "6.40",
+    time: "75:00",
+    pace: "5:10",
+    color: "#ccff00",
+    route: "M60 120 L100 55 L165 65 L210 120 L175 160 L90 150 Z",
+    location: "South United Pitch, Bengaluru",
+  },
+];
 
 const sports: Sport[] = [
   "All activities",
@@ -614,6 +638,11 @@ function AppShell() {
       prCount: String(prCount || 3),
     }
   }, [stravaPosts])
+
+  const weeklyMomentum = useMemo(
+    () => computeWeeklyMomentum(gpsActivities, stravaPosts),
+    [gpsActivities, stravaPosts],
+  )
 
   return (
     <div className="min-h-screen bg-background font-sans text-foreground overflow-x-hidden">
@@ -1706,26 +1735,43 @@ function AppShell() {
                     </div>
                     <div className="mt-4 flex items-baseline gap-1.5">
                       <span className="font-display text-2xl font-bold">
-                        {period === "This week" ? "64.8" : "57.7"}
+                        {(period === "This week"
+                          ? weeklyMomentum.thisWeekTotalKm
+                          : weeklyMomentum.lastWeekTotalKm
+                        ).toFixed(1)}
                       </span>
                       <span className="text-[10px] text-muted-foreground">
                         km
                       </span>
                       <span className="ml-auto text-[8px] text-primary">
-                        {period === "This week" ? "↗ 12.4%" : "↗ 6.8%"}
+                        {period === "This week"
+                          ? weeklyMomentum.deltaPct !== null
+                            ? `${weeklyMomentum.deltaPct >= 0 ? "↗ +" : "↘ "}${weeklyMomentum.deltaPct}%`
+                            : weeklyMomentum.usesLatestArchiveWeek
+                              ? "Latest block"
+                              : "This week"
+                          : "Prior 7d"}
                       </span>
                     </div>
-                    <WeeklyChart period={period} />
+                    <WeeklyChart
+                      period={period}
+                      days={period === "This week" ? weeklyMomentum.thisWeekDays : weeklyMomentum.lastWeekDays}
+                    />
                     <div className="mt-5 flex justify-between border-t border-border pt-3 text-[9px]">
                       <span className="text-muted-foreground">
                         Weekly goal{" "}
                         <span className="text-white">{weeklyGoal} km</span>
                       </span>
                       <span className="text-primary">
-                        {Math.round(
-                          ((period === "This week" ? 64.8 : 57.7) /
-                            weeklyGoal) *
-                            100,
+                        {Math.min(
+                          100,
+                          Math.round(
+                            ((period === "This week"
+                              ? weeklyMomentum.thisWeekTotalKm
+                              : weeklyMomentum.lastWeekTotalKm) /
+                              weeklyGoal) *
+                              100,
+                          ),
                         )}
                         %
                       </span>
@@ -1756,7 +1802,13 @@ function AppShell() {
               </div>
             </>
           ) : (
-            <Performance open={() => setSelected(workouts[3])} />
+            <Performance
+              workout={allWorkouts[0] || workouts[0]}
+              milestones={milestones}
+              open={() => setSelected(allWorkouts[0] || workouts[0])}
+              onOpenFitHub={() => navigate("/fithub")}
+              onOpenStudio={() => navigate("/studio")}
+            />
           )}
           </Suspense>
 
@@ -2527,16 +2579,23 @@ function AppShell() {
     </div>
   )
 }
-function WeeklyChart({ period }: { period: string }) {
-  const values =
-    period === "This week"
-      ? [6.5, 10.4, 7.6, 14.4, 8.8, 12.0, 5.1]
-      : [4.9, 7.4, 11.5, 6.7, 12.9, 9.9, 4.4]
-  const data = values.map((distance, index) => ({
-    day: ["M", "T", "W", "T", "F", "S", "S"][index],
-    distance,
-    index,
-  }))
+function WeeklyChart({
+  period,
+  days,
+}: {
+  period: string
+  days?: { day: string; distance: number; index: number; isToday: boolean }[]
+}) {
+  const todayIdx = (new Date().getDay() + 6) % 7
+  const data =
+    days && days.length === 7
+      ? days
+      : ["M", "T", "W", "T", "F", "S", "S"].map((day, index) => ({
+          day,
+          distance: 0,
+          index,
+          isToday: index === todayIdx,
+        }))
   return (
     <div
       className="mt-4 h-[110px] w-full"
@@ -2577,7 +2636,7 @@ function WeeklyChart({ period }: { period: string }) {
             {data.map((entry) => (
               <Cell
                 key={entry.index}
-                fill={entry.index === 3 ? "#ccff00" : "#ccff0033"}
+                fill={entry.isToday ? "#ccff00" : "#ccff0033"}
               />
             ))}
           </Bar>
@@ -2924,7 +2983,24 @@ function Football({
     </div>
   )
 }
-function Performance({ open }: { open: () => void }) {
+function Performance({
+  workout,
+  milestones,
+  open,
+  onOpenFitHub,
+  onOpenStudio,
+}: {
+  workout: Workout
+  milestones: {
+    fastest1kRunSeconds?: number
+    longestRunKm?: number
+    longestCycleKm?: number
+    totalDistanceRunKm?: number
+  }
+  open: () => void
+  onOpenFitHub: () => void
+  onOpenStudio: () => void
+}) {
   const [breathing, setBreathing] = useState(false)
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
@@ -2941,29 +3017,53 @@ function Performance({ open }: { open: () => void }) {
         : cycle < 12
           ? "Breathe out"
           : "Hold"
+  const formatSplitSec = (sec?: number) =>
+    sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : "4:34"
+  const bestRows: [string, string, string][] = [
+    ["Fastest 1 km", formatSplitSec(milestones.fastest1kRunSeconds), "Pace PR"],
+    ["Longest run", `${(milestones.longestRunKm ?? 4.31).toFixed(2)} km`, "Single session"],
+    ["Longest ride", `${(milestones.longestCycleKm ?? 10.69).toFixed(2)} km`, "Cycling PR"],
+    ["Total run mileage", `${(milestones.totalDistanceRunKm ?? 121.8).toFixed(1)} km`, "Tracked archive"],
+  ]
   return (
     <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
       <div className={`${panel} p-6 sm:p-8`}>
-        <div className="flex justify-between">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-[9px] uppercase tracking-widest text-[#ff9667]">
-            Elevation deep-dive
+            Featured session telemetry
           </span>
-          <Mountain size={18} className="text-[#ff9667]" />
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onOpenFitHub}
+              className="rounded-lg border border-border px-2.5 py-1 text-[10px] font-medium text-muted-foreground hover:border-primary/40 hover:text-white transition"
+            >
+              Google Fit Hub ↗
+            </button>
+            <button
+              onClick={onOpenStudio}
+              className="rounded-lg border border-border px-2.5 py-1 text-[10px] font-medium text-primary/90 hover:border-primary/40 transition"
+            >
+              4K Studio ↗
+            </button>
+          </div>
         </div>
         <h2 className="mt-4 font-display text-2xl font-bold">
-          Morning Trail & Hills Tempo
+          {workout.title}
         </h2>
         <p className="mt-2 text-xs text-muted-foreground">
-          Sep 28 · Turahalli Forest · Running
+          {workout.date} · {workout.location || "Bengaluru"} · {workout.sport}
         </p>
         <div className="mt-6 grid grid-cols-3">
-          <Metric value="8.12 km" unit="Distance" />
-          <Metric value="+185 m" unit="Elevation gain" />
-          <Metric value="88 /100" unit="Suffer score" />
+          <Metric value={`${workout.distance} km`} unit="Distance" />
+          <Metric
+            value={workout.pace.includes("/km") ? workout.pace : `${workout.pace} /km`}
+            unit="Avg pace"
+          />
+          <Metric value={workout.time} unit="Duration" />
         </div>
         <div className="relative mt-8">
           <span className="absolute left-1/2 top-0 rounded-md border border-[#fc4c02]/20 bg-background px-2 py-1 text-[8px] text-[#ff9667]">
-            Peak ascent · 68 m
+            {workout.record || "Route telemetry"}
           </span>
           <Ridgelines className="w-full" />
         </div>
@@ -3020,11 +3120,7 @@ function Performance({ open }: { open: () => void }) {
             <Trophy size={17} />
             Your all-time best
           </div>
-          {[
-            ["Fastest 1 km", "3:52", "Oct 01"],
-            ["Longest ride", "42.6 km", "Sep 29"],
-            ["Highest suffer score", "94", "Sep 26"],
-          ].map(([name, value, date]) => (
+          {bestRows.map(([name, value, note]) => (
             <div
               key={name}
               className="mt-4 flex justify-between border-t border-border pt-4"
@@ -3032,7 +3128,7 @@ function Performance({ open }: { open: () => void }) {
               <div>
                 <div className="text-[11px]">{name}</div>
                 <div className="mt-1 text-[8px] text-muted-foreground">
-                  {date}, 2026
+                  {note}
                 </div>
               </div>
               <div className="font-mono text-sm text-[#e9c959]">{value}</div>

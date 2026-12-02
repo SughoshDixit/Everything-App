@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import type { GpsActivityLog, PersonalMilestones } from '../types';
 import { fetchDailyMetricsFromFirestore, type DailyMetricDoc } from '../services/firestoreService';
-import { AUTHENTIC_GOOGLE_FIT_METRICS, GOOGLE_FIT_LIFETIME_SUMMARY } from '../data/authenticGoogleFitData';
+import { GOOGLE_FIT_LIFETIME_SUMMARY } from '../data/initialMilestones';
 import {
   Flame,
   Calendar,
@@ -21,22 +21,38 @@ export const HistoricalTrendsDashboard: React.FC<HistoricalTrendsDashboardProps>
   gpsActivities,
   milestones
 }) => {
-  const [dailyMetrics, setDailyMetrics] = useState<DailyMetricDoc[]>(AUTHENTIC_GOOGLE_FIT_METRICS);
-  const [isLoading] = useState<boolean>(false);
+  const [dailyMetrics, setDailyMetrics] = useState<DailyMetricDoc[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [selectedMetricView, setSelectedMetricView] = useState<'distance' | 'calories' | 'activeDays'>('distance');
   const [selectedYear, setSelectedYear] = useState<string>('all');
 
-  // Load Google Fit metrics (from Firestore if available, otherwise authentic Takeout)
+  // Load Google Fit metrics (from Firestore if available, otherwise dynamically import Takeout archive)
   useEffect(() => {
     let isMounted = true;
+    const loadArchiveFallback = async () => {
+      try {
+        const mod = await import('../data/authenticGoogleFitData');
+        if (isMounted && mod.AUTHENTIC_GOOGLE_FIT_METRICS?.length) {
+          setDailyMetrics(mod.AUTHENTIC_GOOGLE_FIT_METRICS);
+        }
+      } catch (err) {
+        console.warn('Google Fit Takeout archive import failed:', err);
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    };
+
     fetchDailyMetricsFromFirestore('sughosh', 2000)
       .then((records) => {
         if (isMounted && records && records.length > 0) {
           setDailyMetrics(records);
+          setIsLoading(false);
+        } else {
+          loadArchiveFallback();
         }
       })
-      .catch((err) => {
-        console.warn('Using authentic Google Fit Takeout dataset:', err);
+      .catch(() => {
+        loadArchiveFallback();
       });
 
     return () => {
@@ -87,8 +103,8 @@ export const HistoricalTrendsDashboard: React.FC<HistoricalTrendsDashboardProps>
 
   // Total Lifetime Aggregates
   const totalLifetimeCalories = milestones.totalCaloriesBurned || GOOGLE_FIT_LIFETIME_SUMMARY.totalCaloriesBurned;
-  const totalLifetimeRunKm = milestones.totalDistanceRunKm || 121.8;
-  const totalLifetimeCycleKm = milestones.totalDistanceCycleKm || 10.7;
+  const totalLifetimeRunKm = (milestones.totalDistanceRunKm || 121.8).toFixed(1);
+  const totalLifetimeCycleKm = (milestones.totalDistanceCycleKm || 10.7).toFixed(1);
   const totalRecordedDays = dailyMetrics.length || GOOGLE_FIT_LIFETIME_SUMMARY.totalDaysLogged;
 
   // Monthly breakdown for selected year

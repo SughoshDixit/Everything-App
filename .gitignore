@@ -40,3 +40,9 @@ public/media/*
 !public/media/track-runner.jpg
 !public/media/aerial-pitch.jpg
 android-app/app/src/main/assets/web/media/
+
+# Android Release Signing (never commit keystores or passwords)
+*.jks
+*.keystore
+keystore.properties
+android-app/keystore/

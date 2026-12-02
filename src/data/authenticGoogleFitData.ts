@@ -3,14 +3,7 @@
 // NO dummy or synthetic records.
 
 import type { DailyMetricDoc } from '../services/firestoreService';
-
-export const GOOGLE_FIT_LIFETIME_SUMMARY = {
-  totalDaysLogged: 1456,
-  totalCaloriesBurned: 2424095,
-  totalStepsAllTime: 6320653,
-  totalDistanceKm: 4137.2,
-  totalHeartPoints: 22749
-};
+export { GOOGLE_FIT_LIFETIME_SUMMARY } from './initialMilestones';
 
 export const AUTHENTIC_GOOGLE_FIT_METRICS: DailyMetricDoc[] = [
   {

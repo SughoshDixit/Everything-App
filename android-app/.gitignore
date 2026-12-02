@@ -13,3 +13,9 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Android Release Signing (never commit keystores or passwords)
+*.jks
+*.keystore
+keystore.properties
+keystore/

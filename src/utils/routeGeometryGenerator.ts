@@ -1,5 +1,16 @@
-import type { GpsLocationPoint, Workout } from '../types';
-import { AUTHENTIC_GPS_ACTIVITIES } from '../data/authenticStravaData';
+import type { GpsActivityLog, GpsLocationPoint, Workout } from '../types';
+
+let registeredAuthenticActivities: GpsActivityLog[] = [];
+
+/**
+ * Registers asynchronously loaded authentic Strava GPS activities for exact route matching
+ * without pulling the full archive into the initial entry bundle.
+ */
+export function registerAuthenticActivities(activities: GpsActivityLog[]): void {
+  if (Array.isArray(activities) && activities.length > 0) {
+    registeredAuthenticActivities = activities;
+  }
+}
 
 // Pre-calculated realistic high-fidelity route coordinate paths for key Bangalore athletic landmarks
 export const CUBBON_PARK_POINTS: GpsLocationPoint[] = [
@@ -69,7 +80,7 @@ export function getRoutePointsForWorkout(workout: Workout): GpsLocationPoint[] {
   // 1. Exact or partial title match in authentic Strava GPS activities
   if (workout.title) {
     const wTitle = workout.title.toLowerCase().trim();
-    const match = AUTHENTIC_GPS_ACTIVITIES.find((a) => {
+    const match = registeredAuthenticActivities.find((a) => {
       if (!a.title) return false;
       const aTitle = a.title.toLowerCase().trim();
       return aTitle === wTitle || aTitle.includes(wTitle) || wTitle.includes(aTitle);
@@ -95,7 +106,7 @@ export function getRoutePointsForWorkout(workout: Workout): GpsLocationPoint[] {
   // 3. Find closest authentic activity by sport & distance
   const targetDist = parseFloat(workout.distance) || 5.0;
   const targetType = workout.sport === 'Cycling' ? 'cycle' : 'run';
-  const sportMatches = AUTHENTIC_GPS_ACTIVITIES.filter(
+  const sportMatches = registeredAuthenticActivities.filter(
     (a) => a.activityType === targetType && a.routePoints && a.routePoints.length >= 10
   );
 

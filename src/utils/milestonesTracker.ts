@@ -88,6 +88,137 @@ export function isSameCalendarDay(dateStr?: string | null, targetDate: Date = ne
   );
 }
 
+export interface WeeklyMomentumDay {
+  day: string;
+  distance: number;
+  index: number;
+  isToday: boolean;
+}
+
+export interface WeeklyMomentumSummary {
+  thisWeekDays: WeeklyMomentumDay[];
+  lastWeekDays: WeeklyMomentumDay[];
+  thisWeekTotalKm: number;
+  lastWeekTotalKm: number;
+  deltaPct: number | null;
+  todayWeekdayIndex: number;
+  usesLatestArchiveWeek: boolean;
+}
+
+function parseLocalActivityMidnight(dateStr?: string | null, timestamp?: number | null): Date | null {
+  if (dateStr) {
+    const trimmed = dateStr.trim();
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+    if (isoMatch) {
+      return new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    }
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    }
+  }
+  if (typeof timestamp === 'number' && Number.isFinite(timestamp) && timestamp > 0) {
+    const parsed = new Date(timestamp);
+    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  }
+  return null;
+}
+
+function getMondayMidnight(date: Date): Date {
+  const weekdayIdx = (date.getDay() + 6) % 7;
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - weekdayIdx);
+}
+
+/**
+ * Aggregates real Mon-Sun training distances from GPS activities and Strava logs.
+ * Falls back cleanly to the most recent active 7-day training block if no sessions exist in the current calendar week.
+ */
+export function computeWeeklyMomentum(
+  gpsActivities: GpsActivityLog[],
+  stravaPosts: { id: string; date?: string; timestamp?: number; totalDistanceKm?: number; gpsActivity?: { id?: string; distanceKm?: number } }[],
+  now: Date = new Date()
+): WeeklyMomentumSummary {
+  const events: { dayMs: number; km: number }[] = [];
+  const seenGpsIds = new Set<string>();
+
+  for (const act of gpsActivities) {
+    seenGpsIds.add(act.id);
+    const km = act.distanceKm || 0;
+    const d = parseLocalActivityMidnight(act.date, act.startTime);
+    if (d && km > 0) {
+      events.push({ dayMs: d.getTime(), km });
+    }
+  }
+
+  for (const post of stravaPosts) {
+    if (post.gpsActivity?.id && seenGpsIds.has(post.gpsActivity.id)) continue;
+    const km = post.totalDistanceKm || post.gpsActivity?.distanceKm || 0;
+    const d = parseLocalActivityMidnight(post.date, post.timestamp);
+    if (d && km > 0) {
+      events.push({ dayMs: d.getTime(), km });
+    }
+  }
+
+  const todayWeekdayIndex = (now.getDay() + 6) % 7;
+  const fillBuckets = (monday: Date): number[] => {
+    const startMs = monday.getTime();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const buckets = [0, 0, 0, 0, 0, 0, 0];
+    for (const ev of events) {
+      const idx = Math.floor((ev.dayMs - startMs) / dayMs);
+      if (idx >= 0 && idx < 7) {
+        buckets[idx] += ev.km;
+      }
+    }
+    return buckets.map((v) => Math.round(v * 10) / 10);
+  };
+
+  let anchorMonday = getMondayMidnight(now);
+  let lastMonday = new Date(anchorMonday.getFullYear(), anchorMonday.getMonth(), anchorMonday.getDate() - 7);
+  let thisBuckets = fillBuckets(anchorMonday);
+  let lastBuckets = fillBuckets(lastMonday);
+  let usesLatestArchiveWeek = false;
+
+  const hasCurrentOrLast =
+    thisBuckets.some((v) => v > 0) || lastBuckets.some((v) => v > 0);
+
+  if (!hasCurrentOrLast && events.length > 0) {
+    const latestMs = events.reduce((max, ev) => (ev.dayMs > max ? ev.dayMs : max), events[0].dayMs);
+    anchorMonday = getMondayMidnight(new Date(latestMs));
+    lastMonday = new Date(anchorMonday.getFullYear(), anchorMonday.getMonth(), anchorMonday.getDate() - 7);
+    thisBuckets = fillBuckets(anchorMonday);
+    lastBuckets = fillBuckets(lastMonday);
+    usesLatestArchiveWeek = true;
+  }
+
+  const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  const buildDays = (buckets: number[], highlightToday: boolean): WeeklyMomentumDay[] =>
+    buckets.map((distance, index) => ({
+      day: labels[index],
+      distance,
+      index,
+      isToday: highlightToday && index === todayWeekdayIndex
+    }));
+
+  const sumRound = (buckets: number[]) => Math.round(buckets.reduce((a, b) => a + b, 0) * 10) / 10;
+  const thisWeekTotalKm = sumRound(thisBuckets);
+  const lastWeekTotalKm = sumRound(lastBuckets);
+  const deltaPct =
+    lastWeekTotalKm > 0
+      ? Math.round(((thisWeekTotalKm - lastWeekTotalKm) / lastWeekTotalKm) * 1000) / 10
+      : null;
+
+  return {
+    thisWeekDays: buildDays(thisBuckets, true),
+    lastWeekDays: buildDays(lastBuckets, false),
+    thisWeekTotalKm,
+    lastWeekTotalKm,
+    deltaPct,
+    todayWeekdayIndex,
+    usesLatestArchiveWeek
+  };
+}
+
 /**
  * Calculates cumulative positive elevation gain in meters.
  */

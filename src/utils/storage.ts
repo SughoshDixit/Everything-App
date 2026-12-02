@@ -10,7 +10,6 @@ import type {
   StravaActivityPost,
   GpsActivityLog
 } from '../types';
-import { AUTHENTIC_GPS_ACTIVITIES, AUTHENTIC_STRAVA_POSTS } from '../data/authenticStravaData';
 
 const KEYS = {
   ROUTINES: 'everything_app_routines',
@@ -315,8 +314,8 @@ export const initialVedaSuktas: VedaSukta[] = [
   }
 ];
 
-export const initialGpsActivities: GpsActivityLog[] = AUTHENTIC_GPS_ACTIVITIES;
-export const initialStravaPosts: StravaActivityPost[] = AUTHENTIC_STRAVA_POSTS;
+export const initialGpsActivities: GpsActivityLog[] = [];
+export const initialStravaPosts: StravaActivityPost[] = [];
 
 export const initialStats: UserStats = {
   menStreak: 14,

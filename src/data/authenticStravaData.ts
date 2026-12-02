@@ -2,23 +2,8 @@
 // Sourced directly and exclusively from Strava export (57 activities) and actual GPX files.
 // NO dummy activities (no fake Cubbon Park, South United, Nandi Hills, Turahalli mockups).
 
-import type { GpsActivityLog, StravaActivityPost, PersonalMilestones } from '../types';
-
-export const AUTHENTIC_MILESTONES: PersonalMilestones = {
-  "fastest1kRunSeconds": 274,
-  "fastest5kRunSeconds": 2172,
-  "fastest10kRunSeconds": 3100,
-  "longestRunKm": 4.31,
-  "topSpeedRunKmh": 53.8,
-  "fastest10kCycleSeconds": 3423,
-  "longestCycleKm": 10.69,
-  "topSpeedCycleKmh": 21.7,
-  "totalDistanceRunKm": 121.8,
-  "totalDistanceCycleKm": 10.7,
-  "totalCaloriesBurned": 2424095,
-  "currentStreakDays": 14,
-  "lastUpdated": "2026-10-27T11:50:25.117Z"
-};
+import type { GpsActivityLog, StravaActivityPost } from '../types';
+export { AUTHENTIC_MILESTONES } from './initialMilestones';
 
 export const AUTHENTIC_GPS_ACTIVITIES: GpsActivityLog[] = [
   {

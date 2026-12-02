@@ -11,6 +11,10 @@ export interface AiChatMessage {
   text: string;
   timestamp: number;
   badge?: string;
+  modelUsed?: string;
+  latencyMs?: number;
+  rawRequest?: unknown;
+  rawResponse?: unknown;
   suggestedPrompts?: string[];
   captions?: {
     category: string;
@@ -56,6 +60,21 @@ const DEFAULT_CLOUD_MODEL = 'gemini-3.5-flash-lite';
 
 export class GeminiAiService {
   /**
+   * Returns any optional server-side Gemini proxy URL (e.g. Firebase Cloud Function endpoint).
+   */
+  public static getProxyUrl(): string {
+    try {
+      const viteProxy =
+        typeof import.meta !== 'undefined' ? (import.meta as any).env?.VITE_GEMINI_PROXY_URL : '';
+      const procEnv = (globalThis as any).process?.env;
+      const nodeProxy = procEnv ? procEnv.VITE_GEMINI_PROXY_URL : '';
+      return String(viteProxy || nodeProxy || '').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  /**
    * Returns any built-in VITE_GEMINI_API_KEY bundled at build time.
    */
   public static getBuiltInApiKey(): string {
@@ -81,7 +100,33 @@ export class GeminiAiService {
   }
 
   public static hasBuiltInKey(): boolean {
-    return this.getBuiltInApiKey().trim().length > 0;
+    return this.getBuiltInApiKey().trim().length > 0 || this.getProxyUrl().length > 0;
+  }
+
+  /**
+   * Sends a `generateContent` request either through `VITE_GEMINI_PROXY_URL` (if configured)
+   * or directly to the Gemini REST API with the provided API key.
+   */
+  private static async postGenerateContent(
+    targetModel: string,
+    apiKey: string,
+    payload: Record<string, unknown>
+  ): Promise<Response> {
+    const proxyUrl = this.getProxyUrl();
+    if (proxyUrl) {
+      return fetch(proxyUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: targetModel, ...payload })
+      });
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${apiKey}`;
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
   }
 
   /**
@@ -238,9 +283,20 @@ export class GeminiAiService {
     }
   }
 
+  private static normalizeModelName(rawModel?: string): string {
+    const model = rawModel || DEFAULT_CLOUD_MODEL;
+    if (model === 'gemini-1.5-flash' || model === 'gemini-2.5-flash' || model === 'gemini-2.0-flash') {
+      return DEFAULT_CLOUD_MODEL;
+    }
+    if (model === 'gemini-1.5-pro' || model === 'gemini-2.5-pro') {
+      return 'gemini-3.5-flash';
+    }
+    return model;
+  }
+
   /**
-   * Sends a user query to either Google Gemini API (if key is configured)
-   * or the local rich contextual Gen-AI synthesizer.
+   * Sends a user query to either Google Gemini API / proxy (if configured)
+   * or the local rich contextual Gen-AI synthesizer, preserving 1-hour multi-turn context.
    */
   public static async askAi(
     userQuery: string,
@@ -252,59 +308,92 @@ export class GeminiAiService {
       recentPace?: string;
       defconLevel?: string;
       todayActivitiesSummary?: string;
-    }
+    },
+    options: GeminiHarnessOptions & { overrideKey?: string } = {}
   ): Promise<AiChatMessage> {
+    const t0 = performance.now();
     const todayEvents = this.getTodaySpecialityAndEvents();
-    const apiKey = this.getEffectiveApiKey();
+    const proxyUrl = this.getProxyUrl();
+    const apiKey = this.getEffectiveApiKey(options.overrideKey);
+    const requestedModel = this.normalizeModelName(options.model);
 
     let responseText = '';
     let badge = '🔴 Anfield Tactical AI';
+    let modelUsed = requestedModel;
+    let rawRequest: unknown;
+    let rawResponse: unknown;
 
-    // 1. If Gemini API key is present and device is online, call Gemini cloud model
-    if (apiKey && navigator.onLine) {
+    const shouldUseCloud =
+      !options.forceLocal &&
+      requestedModel !== 'on-device' &&
+      Boolean(apiKey || proxyUrl) &&
+      (typeof navigator === 'undefined' || navigator.onLine);
+
+    if (shouldUseCloud) {
       try {
-        responseText = await this.callGeminiApi(apiKey, userQuery, history, athleteContext, todayEvents);
-        badge = '✨ Google Gemini Gen-AI';
+        const cloudRes = await this.callGeminiApi(
+          apiKey,
+          userQuery,
+          history,
+          athleteContext,
+          todayEvents,
+          { ...options, model: requestedModel }
+        );
+        responseText = cloudRes.text;
+        modelUsed = cloudRes.modelUsed;
+        rawRequest = cloudRes.rawRequest;
+        rawResponse = cloudRes.rawResponse;
+        badge = proxyUrl ? '🛡️ Gemini Proxy Gen-AI' : '✨ Google Gemini Gen-AI';
       } catch (err) {
         console.warn('Gemini API call failed, falling back to local synthesizer:', err);
         responseText = this.synthesizeLocalResponse(userQuery, history, athleteContext, todayEvents);
+        modelUsed = 'On-Device Tactical Synthesizer';
         badge = '⚡ On-Device Tactical Synthesizer';
+        rawResponse = { source: 'local_fallback', error: err instanceof Error ? err.message : String(err) };
       }
     } else {
-      // 2. Offline / zero-key rich contextual synthesizer
       responseText = this.synthesizeLocalResponse(userQuery, history, athleteContext, todayEvents);
+      modelUsed = 'On-Device Tactical Synthesizer';
       badge = '⚡ On-Device Tactical Synthesizer';
+      rawResponse = { source: 'local_neural_rules_engine', output: responseText };
     }
 
-    const aiMsg: AiChatMessage = {
+    const latencyMs = Math.round(performance.now() - t0);
+
+    return {
       id: `ai_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       sender: 'assistant',
       text: responseText,
       timestamp: Date.now(),
       badge,
+      modelUsed,
+      latencyMs,
+      rawRequest,
+      rawResponse,
       suggestedPrompts: this.generateFollowUpSuggestions(userQuery)
     };
-
-    return aiMsg;
   }
 
   /**
-   * Calls Google Gemini REST endpoint with conversation thread memory and system prompt.
+   * Calls Google Gemini REST endpoint (or proxy) with conversation thread memory and tuning controls.
    */
   private static async callGeminiApi(
     apiKey: string,
     userQuery: string,
     history: AiChatMessage[],
     athleteContext: any,
-    todayEvents: DaySpecialityContext
-  ): Promise<string> {
-    const systemPrompt = `You are "Commander Iron & The Anfield Tactical Coach", the elite AI mentor embedded inside the "Kuchh Bhii" athletic discipline app.
+    todayEvents: DaySpecialityContext,
+    options: GeminiHarnessOptions = {}
+  ): Promise<{ text: string; modelUsed: string; rawRequest: unknown; rawResponse: unknown }> {
+    const defaultSystem = `You are "Commander Iron & The Anfield Tactical Coach", the elite AI mentor embedded inside the "Kuchh Bhii" athletic discipline app.
 You mentor ${athleteContext.athleteName || 'Athlete'} (Current Streak: ${athleteContext.streakCount || 14} days, Weekly Volume: ${athleteContext.weeklyDistanceKm || 18.5} km, Pace: ${athleteContext.recentPace || '4:52 /km'}).
 Today's Date: ${todayEvents.dateStr}. Speciality: ${todayEvents.dayOfYearTitle}.
 Historical / Military Context: ${todayEvents.militarySpeciality}
 Football Context: ${todayEvents.footballSpeciality} (${todayEvents.anfieldTrivia}). ${todayEvents.seasonContext}
 Tone: Passionate, witty, military-grade disciplined, deeply knowledgeable about Liverpool FC (Klopp, Arne Slot, Salah, Gerrard, Shankly) and Indian Army valour (Vikram Batra, Sam Manekshaw, Manoj Pandey).
 Give punchy, highly creative, dynamic answers. Never give boilerplate, robotic, or repeated answers. Maintain continuity with previous turns in this 1-hour session.`;
+
+    const systemPrompt = options.systemInstruction || defaultSystem;
 
     const contents = [
       {
@@ -317,8 +406,7 @@ Give punchy, highly creative, dynamic answers. Never give boilerplate, robotic, 
       }
     ];
 
-    // Include recent turns from the 1-hour thread
-    const recentHistory = history.slice(-6);
+    const recentHistory = history.slice(-8);
     for (const msg of recentHistory) {
       if (msg.sender === 'user') {
         contents.push({ role: 'user', parts: [{ text: msg.text }] });
@@ -327,22 +415,24 @@ Give punchy, highly creative, dynamic answers. Never give boilerplate, robotic, 
       }
     }
 
-    // Add current query
     contents.push({ role: 'user', parts: [{ text: userQuery }] });
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_CLOUD_MODEL}:generateContent?key=${apiKey}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents,
-        generationConfig: {
-          temperature: 0.85,
-          maxOutputTokens: 600,
-          topP: 0.95
-        }
-      })
-    });
+    const payload = {
+      contents,
+      generationConfig: {
+        temperature: options.temperature ?? 0.85,
+        maxOutputTokens: options.maxOutputTokens ?? 600,
+        topP: options.topP ?? 0.95
+      }
+    };
+
+    let activeModel = this.normalizeModelName(options.model);
+    let resp = await this.postGenerateContent(activeModel, apiKey, payload);
+
+    if (!resp.ok && (resp.status === 503 || resp.status === 404) && activeModel !== DEFAULT_CLOUD_MODEL) {
+      activeModel = DEFAULT_CLOUD_MODEL;
+      resp = await this.postGenerateContent(activeModel, apiKey, payload);
+    }
 
     if (!resp.ok) {
       throw new Error(`Gemini API HTTP Error: ${resp.status} ${resp.statusText}`);
@@ -357,7 +447,12 @@ Give punchy, highly creative, dynamic answers. Never give boilerplate, robotic, 
       throw new Error('Empty response from Gemini API');
     }
 
-    return candidateText;
+    return {
+      text: candidateText,
+      modelUsed: activeModel,
+      rawRequest: { model: activeModel, endpoint: this.getProxyUrl() ? 'proxy' : 'generativelanguage.googleapis.com', ...payload },
+      rawResponse: data
+    };
   }
 
   /**
@@ -373,13 +468,8 @@ Give punchy, highly creative, dynamic answers. Never give boilerplate, robotic, 
   ): Promise<GeminiHarnessResult> {
     const t0 = performance.now();
     const todayEvents = this.getTodaySpecialityAndEvents();
-    // Map legacy model names to active Gemini 3.5 models
-    let model = options.model || 'gemini-3.5-flash-lite';
-    if (model === 'gemini-1.5-flash' || model === 'gemini-2.5-flash' || model === 'gemini-2.0-flash') {
-      model = 'gemini-3.5-flash-lite';
-    } else if (model === 'gemini-1.5-pro' || model === 'gemini-2.5-pro') {
-      model = 'gemini-3.5-flash';
-    }
+    const proxyUrl = this.getProxyUrl();
+    const model = this.normalizeModelName(options.model);
     const temperature = options.temperature ?? 0.8;
     const topP = options.topP ?? 0.95;
     const maxOutputTokens = options.maxOutputTokens ?? 600;
@@ -395,6 +485,7 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
 
     const rawRequest = {
       model,
+      endpoint: proxyUrl ? 'proxy' : 'generativelanguage.googleapis.com',
       systemInstruction: systemPrompt,
       generationConfig: {
         temperature,
@@ -409,14 +500,14 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
       ]
     };
 
-    // If forced local or model is on-device, or no key provided
-    if (options.forceLocal || model === 'on-device' || !apiKey) {
+    // If forced local or model is on-device, or neither key nor proxy is provided
+    if (options.forceLocal || model === 'on-device' || (!apiKey && !proxyUrl)) {
       const localText = this.synthesizeLocalResponse(userPrompt, [], athleteContext, todayEvents);
       const latencyMs = Math.round(performance.now() - t0);
       return {
         text: localText,
-        modelUsed: !apiKey && model !== 'on-device' 
-          ? `On-Device Synthesizer (No API Key set for ${model})` 
+        modelUsed: !apiKey && !proxyUrl && model !== 'on-device'
+          ? `On-Device Synthesizer (No API Key set for ${model})`
           : 'On-Device Tactical Synthesizer',
         latencyMs,
         estimatedPromptTokens: Math.round(userPrompt.length / 4) + 120,
@@ -427,8 +518,7 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
     }
 
     const dispatchModelRequest = async (targetModel: string) => {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${apiKey}`;
-      const payload: any = {
+      const payload: Record<string, unknown> = {
         contents: [
           {
             role: 'user',
@@ -448,11 +538,7 @@ Provide sharp, disciplined, inspiring, and tactically sound feedback with Liverp
         };
       }
 
-      return fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+      return this.postGenerateContent(targetModel, apiKey, payload);
     };
 
     try {

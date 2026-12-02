@@ -11,12 +11,28 @@ android {
         applicationId = "com.example.everythingapp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 14
-        versionName = "2.2.2"
+        versionCode = 15
+        versionName = "2.3.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystoreFilePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (!keystoreFilePath.isNullOrBlank() && file(keystoreFilePath).exists()) {
+                storeFile = file(keystoreFilePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
+            val keystoreFilePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (!keystoreFilePath.isNullOrBlank() && file(keystoreFilePath).exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

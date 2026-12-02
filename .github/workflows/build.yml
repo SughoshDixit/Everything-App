@@ -38,6 +38,7 @@ jobs:
       - name: Build web application
         env:
           VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
+          VITE_GEMINI_PROXY_URL: ${{ secrets.VITE_GEMINI_PROXY_URL }}
         run: npm run build
 
       - name: Upload web build artifact
@@ -76,21 +77,39 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android-app/gradlew
 
-      - name: Build Android Debug APK
+      - name: Build Android APK (Signed Release or Debug fallback)
         working-directory: android-app
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            mkdir -p keystore
+            printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > keystore/release.jks
+            export ANDROID_KEYSTORE_PATH="$(pwd)/keystore/release.jks"
+            ./gradlew assembleRelease --no-daemon --stacktrace
+            rm -f keystore/release.jks
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
 
       - name: Locate and prepare APK
         run: |
           mkdir -p build-output
-          cp android-app/app/build/outputs/apk/debug/app-debug.apk build-output/KuchhBhii-debug.apk
+          if [ -f "android-app/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp android-app/app/build/outputs/apk/release/app-release.apk build-output/KuchhBhii-app.apk
+          else
+            cp android-app/app/build/outputs/apk/debug/app-debug.apk build-output/KuchhBhii-app.apk
+          fi
           ls -la build-output/
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: build-output/KuchhBhii-debug.apk
+          path: build-output/KuchhBhii-app.apk
           retention-days: 14
 
   create-github-release:
@@ -117,7 +136,7 @@ jobs:
       - name: Package web distribution
         run: |
           cd dist-release && zip -r ../kuchhbhii-web-${{ github.ref_name }}.zip . && cd ..
-          cp apk-release/KuchhBhii-debug.apk KuchhBhii-${{ github.ref_name }}.apk
+          cp apk-release/KuchhBhii-app.apk KuchhBhii-${{ github.ref_name }}.apk
           if [ -f "release_notes_${{ github.ref_name }}.md" ]; then
             cp "release_notes_${{ github.ref_name }}.md" release_notes.md
           else

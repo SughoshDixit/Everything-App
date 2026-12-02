@@ -32,7 +32,8 @@ import {
   initialGpsActivities,
   initialStats
 } from '../utils/storage';
-import { AUTHENTIC_MILESTONES } from '../data/authenticStravaData';
+import { AUTHENTIC_MILESTONES } from '../data/initialMilestones';
+import { registerAuthenticActivities } from '../utils/routeGeometryGenerator';
 
 import { initialCycleLogs, initialCycleSettings } from '../utils/cycleTracker';
 import { evaluateActivityRecords } from '../utils/milestonesTracker';
@@ -234,6 +235,37 @@ export const AthleteAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => {
       unsubFeed();
       unsubGps();
+    };
+  }, []);
+
+  // Asynchronously hydrate full historical Strava feed & GPS archive so initial cold boot stays lightweight
+  useEffect(() => {
+    let isMounted = true;
+    import('../data/authenticStravaData')
+      .then((mod) => {
+        if (!isMounted) return;
+        registerAuthenticActivities(mod.AUTHENTIC_GPS_ACTIVITIES);
+
+        setGpsActivities((prev) => {
+          if (prev.length === 0) return mod.AUTHENTIC_GPS_ACTIVITIES;
+          const existingIds = new Set(prev.map((a) => a.id));
+          const missing = mod.AUTHENTIC_GPS_ACTIVITIES.filter((a) => !existingIds.has(a.id));
+          return missing.length > 0 ? [...prev, ...missing] : prev;
+        });
+
+        setStravaPosts((prev) => {
+          if (prev.length === 0) return mod.AUTHENTIC_STRAVA_POSTS;
+          const existingIds = new Set(prev.map((p) => p.id));
+          const missing = mod.AUTHENTIC_STRAVA_POSTS.filter((p) => !existingIds.has(p.id));
+          return missing.length > 0 ? [...prev, ...missing] : prev;
+        });
+      })
+      .catch((err) => {
+        console.warn('Lazy load of authentic Strava archive failed:', err);
+      });
+
+    return () => {
+      isMounted = false;
     };
   }, []);
 
